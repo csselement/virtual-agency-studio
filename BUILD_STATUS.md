@@ -493,5 +493,5 @@ data/exports
 The recovered source includes the Life Engine, photography profiles, identity verification and voice review. The director workspace now shares a review queue across Today, Review and Publishing. Bookings keep talent, brief and recipe together. Completing a Life experience can use verified photographs or stay private. Publication is manual.
 
 - Rejected photos block approval, export and recording, even if the draft predates the rejection. A revised caption needs fresh approval and a new export version.
-- Verified the build, type checking, design checks, 131 tests, and an isolated mock run through publication, feedback and Life memory. Browser checks included a narrow viewport, saved bookings and recovery from a rejected photo.
+- Verified the build, type checking, design checks, 132 tests, and an isolated mock run through publication, feedback and Life memory. Browser checks included a narrow viewport, saved bookings and recovery from a rejected photo.
 - Live provider calls and real publication were excluded. The main web bundle still exceeds the Vite size advisory. A release build alone does not confirm deployment.

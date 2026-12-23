@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupBookings, decisions, resolveBooking, livePosts, type Board } from "./board";
+import { briefPath, groupBookings, decisions, resolveBooking, livePosts, type Board } from "./board";
 import type { AppData } from "./App";
 const board = {
   people: [
@@ -25,6 +25,8 @@ describe("Agency workspace", () => {
       content_brief_id: b.id,
       character_id: b.character_id,
     }));
+    recipes.unshift({ ...recipes[0], id: "retry", experience_scene_id: null });
+    expect(briefPath({ ...board, recipes }, briefs[0] as Board["briefs"][number])).toContain("recipeId=r");
     expect(groupBookings({ ...board, briefs, recipes } as Board).map((rows) => rows.map((row) => row.id))).toEqual(
       [["latest", "x"], ["other"]],
     );

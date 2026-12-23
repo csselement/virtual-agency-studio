@@ -132,14 +132,17 @@ export function decisions(data: AppData) {
       };
     });
 }
+// Regenerated shots may have newer recipes without the original Life scene link.
+function bookingRecipe(board: Board, brief: ContentBrief) {
+  const matches = board.recipes.filter(
+    (r) => r.content_brief_id === brief.id && r.character_id === brief.character_id,
+  );
+  return matches.find((r) => r.experience_scene_id) ?? matches[0];
+}
 export function groupBookings(board: Board) {
-  const latest = new Map<string, PromptRecipe>();
-  for (const recipe of board.recipes)
-    if (recipe.content_brief_id && !latest.has(recipe.content_brief_id))
-      latest.set(recipe.content_brief_id, recipe);
   const groups = new Map<string, ContentBrief[]>();
   for (const brief of board.briefs) {
-    const recipe = latest.get(brief.id);
+    const recipe = bookingRecipe(board, brief);
     const key =
       recipe?.experience_scene_id && recipe.character_id === brief.character_id
         ? `${brief.character_id}/${recipe.experience_scene_id}`
@@ -158,7 +161,7 @@ export function briefTitle(b: ContentBrief) {
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 export function briefPath(board: Board, b: ContentBrief) {
-  const recipe = board.recipes.find((r) => r.content_brief_id === b.id && r.character_id === b.character_id);
+  const recipe = bookingRecipe(board, b);
   return bookingPath(b.character_id!, b.id, recipe?.id);
 }
 export function resolveBooking(board: Board, route: { characterId: string; briefId: string; recipeId: string }) {
