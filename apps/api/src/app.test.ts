@@ -17,6 +17,7 @@ function testConfig(dir: string, overrides: Partial<ApiConfig> = {}): ApiConfig 
     hermesApiKey: "",
     hermesImageGenerationPath: "",
     hermesImageAnalysisPath: "",
+    hermesTextGenerationPath: "/v1/chat/completions",
     comfyuiCloudBaseUrl: "https://cloud.comfy.org",
     comfyuiCloudApiKey: "",
     comfyuiCloudGenerationPath: "/api/prompt",
@@ -31,6 +32,7 @@ function testConfig(dir: string, overrides: Partial<ApiConfig> = {}): ApiConfig 
     wavespeedApiKey: "",
     wavespeedImageGenerationPath: "/wavespeed-ai/flux-dev",
     publicApiHost: "127.0.0.1",
+    identityEvaluatorUrl: "http://127.0.0.1:4318",
     ...overrides
   };
 }
@@ -46,6 +48,25 @@ describe("api app", () => {
       ok: true,
       service: "virtual-agency-api"
     });
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("accepts production-size base64 reference upload payloads", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vas-api-"));
+    const app = buildApp(testConfig(dir));
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/characters/missing/reference-images",
+      payload: {
+        originalName: "identity-reference.png",
+        mimeType: "image/png",
+        base64: Buffer.alloc(2 * 1024 * 1024).toString("base64")
+      }
+    });
+    expect(response.statusCode).toBe(404);
+
     await app.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -170,6 +191,29 @@ describe("api app", () => {
     expect(providers.json().settings).toMatchObject({
       hasActiveComfyuiCloudWorkflow: true,
       comfyuiCloudReady: false
+    });
+
+    const loraDraft = await app.inject({
+      method: "POST",
+      url: "/api/settings/comfy-workflows",
+      payload: {
+        name: "FLUX.2 LoRA mapping draft",
+        workflow: {
+          "2": { class_type: "LoraLoaderModelOnly", inputs: { model: ["1", 0], lora_name: "mara.safetensors", strength_model: 0.8 } },
+          "9": { class_type: "SaveImage", inputs: { filename_prefix: "VAS" } }
+        },
+        loraModelNode: "2",
+        loraModelInput: "lora_name",
+        loraStrengthNode: "2",
+        loraStrengthInput: "strength_model"
+      }
+    });
+    expect(loraDraft.statusCode).toBe(201);
+    expect(loraDraft.json().workflow).toMatchObject({
+      lora_model_node: "2",
+      lora_model_input: "lora_name",
+      lora_strength_node: "2",
+      lora_strength_input: "strength_model"
     });
 
     await app.close();

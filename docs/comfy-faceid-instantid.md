@@ -1,5 +1,7 @@
 # Comfy Cloud FaceID/InstantID Workflow
 
+> **Legacy experimental workflow:** This document describes the original FaceID/InstantID path. On July 11, 2026, the operator rejected this mixed Flux/SDXL IPAdapter workflow as Mara's production identity method. It may remain available for experiments, but it cannot activate an Identity Pack and must not be presented as the current production recommendation. See `docs/identity/mara-identity-rollout-2026-07-11.md`.
+
 VAS includes a Comfy Cloud API workflow template for higher-control character shoots:
 
 - Workflow JSON: `docs/comfy-faceid-instantid-workflow.json`
@@ -55,7 +57,7 @@ For stronger identity consistency from one uploaded reference, run the same Face
 
 These should be treated as reference candidates, not automatic canon. Approve them manually after identity review so later shoots have more facial angles to condition on.
 
-Roadmap for stronger consistency with one source image:
+Historical roadmap for stronger consistency with one source image:
 
 1. Use the approved profile reference as the immutable identity anchor for all production generations.
 2. Add an operator-triggered batch run that generates multiple angle-controlled FaceID variants and then promotes the best outputs into additional approved references.

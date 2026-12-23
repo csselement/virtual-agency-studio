@@ -6,6 +6,8 @@ import type { ApiConfig } from "../config";
 import { migrateDatabase, openDatabase } from "../db/database";
 import { insertBodyEntry, insertCharacter, insertConstitutionVersion, listRuns } from "../db/repositories";
 import { RunService } from "../runs/runService";
+import { migratePhotographyDatabase } from "../photography/schema";
+import { seedDefaultPhotographyProfile } from "../photography/profiles";
 import { AutomationScheduler, updateAutomationSettings } from "./automationService";
 
 function testConfig(dir: string): ApiConfig {
@@ -20,6 +22,7 @@ function testConfig(dir: string): ApiConfig {
     hermesApiKey: "",
     hermesImageGenerationPath: "",
     hermesImageAnalysisPath: "",
+    hermesTextGenerationPath: "/v1/chat/completions",
     comfyuiCloudBaseUrl: "https://cloud.comfy.org",
     comfyuiCloudApiKey: "",
     comfyuiCloudGenerationPath: "/api/prompt",
@@ -33,7 +36,8 @@ function testConfig(dir: string): ApiConfig {
     wavespeedBaseUrl: "https://api.wavespeed.ai/api/v3",
     wavespeedApiKey: "",
     wavespeedImageGenerationPath: "/wavespeed-ai/flux-dev",
-    publicApiHost: "127.0.0.1"
+    publicApiHost: "127.0.0.1",
+    identityEvaluatorUrl: "http://127.0.0.1:4318"
   };
 }
 
@@ -43,6 +47,8 @@ describe("automation scheduler", () => {
     const config = testConfig(dir);
     const db = openDatabase({ databaseUrl: config.databaseUrl });
     migrateDatabase(db);
+    migratePhotographyDatabase(db);
+    seedDefaultPhotographyProfile(db);
     const runService = new RunService(db);
     const character = insertCharacter(db, { name: "Scheduler Loop", summary: "Scheduler test character.", status: "idea" });
     insertConstitutionVersion(db, {

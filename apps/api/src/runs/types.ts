@@ -6,7 +6,11 @@ export const runTypes = [
   "image_analysis",
   "draft_packaging",
   "feedback_reflection",
-  "canon_evolution"
+  "canon_evolution",
+  "identity_training",
+  "life_planning",
+  "experience_execution",
+  "memory_consolidation"
 ] as const;
 
 export type RunType = (typeof runTypes)[number];
@@ -40,6 +44,7 @@ export const runEventTypes = [
   "routing.override_applied",
   "routing.blocked",
   "routing.profile_reference_warning",
+  "identity.qa_override",
   "provider.requested",
   "provider.fallback",
   "provider.completed",
@@ -47,6 +52,7 @@ export const runEventTypes = [
   "image.generated",
   "image.analyzed",
   "draft.created",
+  "draft.voice_reviewed",
   "review.required",
   "human.approved",
   "human.rejected",
@@ -54,6 +60,16 @@ export const runEventTypes = [
   "feedback.logged",
   "reflection.generated",
   "memory.proposed",
+  "life.initialized",
+  "life.context_loaded",
+  "arc.proposed",
+  "experience.proposed",
+  "scene.proposed",
+  "scene.prompt_compiled",
+  "emotion.transitioned",
+  "memory.recorded",
+  "memory.reinforced",
+  "experience.completed",
   "canon_update.proposed",
   "constitution_patch.proposed",
   "run.completed",

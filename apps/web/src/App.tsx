@@ -24,9 +24,10 @@ import {
   XLogo
 } from "@phosphor-icons/react";
 import type { ApiHealth } from "@virtual-agency/shared";
+import { LifePage } from "./LifePage";
 
 type RunStatus = "queued" | "running" | "waiting_for_provider" | "needs_review" | "completed" | "failed" | "cancelled";
-type SettingsView = "overview" | "logs" | "providers" | "workflows" | "automation" | "manual" | "audit";
+type SettingsView = "overview" | "logs" | "providers" | "workflows" | "photography" | "automation" | "manual" | "audit";
 type PhosphorIconComponent = ComponentType<{
   "aria-hidden"?: boolean;
   className?: string;
@@ -72,6 +73,9 @@ interface MemoryEntry {
 interface BodyEntry {
   id: string;
   body: string;
+  version?: number;
+  status?: string;
+  is_active?: number;
   created_at: string;
 }
 
@@ -87,6 +91,45 @@ interface ReferenceImage {
   original_name: string;
   mime_type: string;
   size_bytes: number;
+  status: string;
+  identity_pack_id?: string | null;
+  role?: string;
+  view?: string | null;
+  source_type?: string;
+  parent_reference_id?: string | null;
+  sha256?: string | null;
+  width?: number | null;
+  height?: number | null;
+  is_primary?: number;
+}
+
+interface IdentityPack {
+  id: string;
+  character_id: string;
+  version: number;
+  status: "building" | "calibrating" | "active" | "retired";
+  body_canon: Record<string, unknown>;
+  face_threshold: number | null;
+  calibration: { approvedCount?: number; rejectedCount?: number; enoughSamples?: boolean; separated?: boolean; minimumApproved?: number; maximumRejected?: number };
+  regression: { passed?: boolean; missing?: string[]; knownDriftFalseAccepts?: number };
+  references: ReferenceImage[];
+  coverage: { approvedCount: number; complete: boolean; trainingReady: boolean; requirements: Record<string, boolean> };
+}
+
+interface CharacterLoraModel {
+  id: string;
+  comfy_model_name: string;
+  status: string;
+  base_model: string;
+  sha256: string;
+  trigger_token: string;
+}
+
+interface WritingExemplar {
+  id: string;
+  platform: string;
+  kind: string;
+  body: string;
   status: string;
 }
 
@@ -170,6 +213,7 @@ interface ProviderSettings {
   hermesBaseUrl: string;
   hermesImageGenerationPath: string;
   hermesImageAnalysisPath: string;
+  hermesTextGenerationPath: string;
   comfyuiCloudBaseUrl: string;
   comfyuiCloudGenerationPath: string;
   openaiBaseUrl: string;
@@ -201,10 +245,66 @@ interface ComfyWorkflow {
   reference_image_node: string | null;
   reference_image_input: string | null;
   output_node_ids: string[];
+  raw_output_node_ids?: string[];
+  finished_output_node_ids?: string[];
   default_for_tiers: string[];
   status: string;
   validation_error: string | null;
+  version?: number;
+  workflow_sha256?: string;
+  identity_method?: string | null;
+  base_model_family?: string | null;
   updated_at: string;
+}
+
+interface PhotographyProfile {
+  id: string;
+  name: string;
+  slug: string;
+  version: number;
+  status: "draft" | "active" | "retired";
+  description: string;
+  brandTags: string[];
+  capture: {
+    cameraMake: string;
+    cameraModel: string;
+    lensModel: string;
+    focalLengthMm: number;
+    aperture: number;
+    shutterSpeed: string;
+    iso: number;
+    focusBehavior: string;
+    lightingStyle: string;
+    colorIntent: string;
+  };
+  finish: {
+    exposureStops: number;
+    contrastFactor: number;
+    temperature: number;
+    grainScale: number;
+    grainStrength: number;
+    grainSaturation: number;
+    grainToe: number;
+    sharpenAmount: number;
+    jpegQuality: number;
+    preserveRaw: boolean;
+    archivalFormat: "jpeg";
+  };
+  exif: {
+    simulation: true;
+    make: string;
+    model: string;
+    lensModel: string;
+    artist: string;
+    software: string;
+    imageDescription: string;
+    rights: string;
+  };
+  positivePrompt: string;
+  negativePrompt: string;
+  comfyWorkflowId: string | null;
+  isDefault: boolean;
+  updatedAt: string;
 }
 
 interface ActivityCandidate {
@@ -260,6 +360,9 @@ interface AssetAnalysis {
   suggested_prompt_fixes: string[];
   alt_text: string | null;
   recommended_action: string | null;
+  face_similarity?: number | null;
+  face_count?: number | null;
+  identity_gate_status?: string;
 }
 
 interface ImageAsset {
@@ -275,6 +378,13 @@ interface ImageAsset {
   negative_prompt: string | null;
   mime_type: string | null;
   size_bytes: number;
+  identity_pack_id?: string | null;
+  identity_gate_status?: string;
+  generation_manifest?: Record<string, unknown>;
+  parent_asset_id?: string | null;
+  derivative_role?: "raw" | "finished" | "primary" | null;
+  photography_profile_id?: string | null;
+  exif?: Record<string, unknown>;
   created_at: string;
   latestAnalysis?: AssetAnalysis | null;
 }
@@ -483,7 +593,10 @@ const runTypeLabels: Record<string, string> = {
   image_analysis: "Image Analysis",
   draft_packaging: "Draft Packaging",
   feedback_reflection: "Audience Debrief",
-  canon_evolution: "Canon Evolution"
+  canon_evolution: "Canon Evolution",
+  life_planning: "Life Planning",
+  experience_execution: "Experience Execution",
+  memory_consolidation: "Memory Consolidation"
 };
 
 export function apiBaseUrl() {
@@ -713,6 +826,15 @@ export function readAssetRouteState(search?: string) {
     characterId: params.get("characterId") ?? "",
     status: params.get("status") ?? "",
     platformFit: params.get("platformFit") ?? ""
+  };
+}
+
+export function readPromptRouteState(search?: string) {
+  const params = searchParamsFrom(search);
+  return {
+    characterId: params.get("characterId") ?? "",
+    briefId: params.get("briefId") ?? "",
+    recipeId: params.get("recipeId") ?? ""
   };
 }
 
@@ -1468,7 +1590,7 @@ export function buildNewFaceDossier(character: CharacterSummary | CharacterDetai
 
 function treatmentScene(recipe: PromptRecipe | null) {
   if (!recipe?.final_prompt) return "";
-  return recipe.final_prompt.match(/SCENE\s*\n([\s\S]*?)\n\nPLATFORM/)?.[1]?.trim() ?? "";
+  return recipe.final_prompt.match(/(?:^|\n\n)SCENE\s*\n([\s\S]*?)(?=\n\n[A-Z][A-Z ]+\n|$)/)?.[1]?.trim() ?? "";
 }
 
 function briefAudienceHypothesis(brief: ContentBrief | null | undefined) {
@@ -2026,6 +2148,7 @@ export function buildStudioOpsModel({
     { id: "logs", label: "Production Logs", value: data.runs.length, detail: `${activeRuns.length + reviewRuns.length} active/review` },
     { id: "providers", label: "Providers", value: settings.mockProviders ? "Mock" : "Live", detail: `${configuredProviderCount} ready` },
     { id: "workflows", label: "Workflow Engines", value: workflows.length, detail: `${activeWorkflows.length} active` },
+    { id: "photography", label: "Photography", value: "House", detail: "Capture + archive" },
     { id: "automation", label: "Automation", value: automationStatus?.schedulerEnabled ? "On" : "Off", detail: `${automationStatus?.runsNeedingReview.length ?? 0} review gates` },
     { id: "manual", label: "Console", value: data.characters.length, detail: "Manual dispatch" },
     { id: "audit", label: "Technical Audit", value: "IDs", detail: "Raw state + storage" }
@@ -4409,6 +4532,11 @@ function CharactersPage({
 
 function CharacterProfilePage({ characterId, data, navigate }: { characterId: string; data: AppData; navigate: (path: string) => void }) {
   const [character, setCharacter] = useState<CharacterDetail | null>(null);
+  const [identityPacks, setIdentityPacks] = useState<IdentityPack[]>([]);
+  const [loraModels, setLoraModels] = useState<CharacterLoraModel[]>([]);
+  const [writingExemplars, setWritingExemplars] = useState<WritingExemplar[]>([]);
+  const [identityAssets, setIdentityAssets] = useState<ImageAsset[]>([]);
+  const [identityRecipes, setIdentityRecipes] = useState<PromptRecipe[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -4422,15 +4550,42 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
   const [personaPlatform, setPersonaPlatform] = useState("Instagram");
   const [personaBody, setPersonaBody] = useState("");
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [bodyCanonJson, setBodyCanonJson] = useState("{}");
+  const [candidateStage, setCandidateStage] = useState("face_master");
+  const [candidateRecipeId, setCandidateRecipeId] = useState("");
+  const [calibrationText, setCalibrationText] = useState("");
+  const [regressionText, setRegressionText] = useState(JSON.stringify({
+    scenes: ["close-up", "three-quarter", "profile", "seated", "standing-full-body", "varied-lighting", "work", "travel"].map((name) => ({ name, attempts: 1, passed: false })),
+    knownDriftFalseAccepts: 0
+  }, null, 2));
+  const [exemplarPlatform, setExemplarPlatform] = useState("Instagram");
+  const [exemplarKind, setExemplarKind] = useState("approved");
+  const [exemplarBody, setExemplarBody] = useState("");
 
   async function load() {
     try {
-      const response = await fetch(`${apiBaseUrl()}/api/characters/${characterId}`);
-      if (!response.ok) {
-        throw new Error(response.status === 404 ? "Talent not found." : "Unable to load talent profile.");
-      }
+      const [response, packsResponse, assetsResponse, recipesResponse, exemplarsResponse] = await Promise.all([
+        fetch(`${apiBaseUrl()}/api/characters/${characterId}`),
+        fetch(`${apiBaseUrl()}/api/characters/${characterId}/identity-packs`),
+        fetch(`${apiBaseUrl()}/api/assets?characterId=${encodeURIComponent(characterId)}`),
+        fetch(`${apiBaseUrl()}/api/prompt-recipes?characterId=${encodeURIComponent(characterId)}`),
+        fetch(`${apiBaseUrl()}/api/characters/${characterId}/writing-exemplars`)
+      ]);
+      if (!response.ok) throw new Error(response.status === 404 ? "Talent not found." : "Unable to load talent profile.");
       const payload = (await response.json()) as { character: CharacterDetail };
+      const packsPayload = packsResponse.ok ? await packsResponse.json() as { packs: IdentityPack[]; loraModels: CharacterLoraModel[] } : { packs: [], loraModels: [] };
+      const assetsPayload = assetsResponse.ok ? await assetsResponse.json() as { assets: ImageAsset[] } : { assets: [] };
+      const recipesPayload = recipesResponse.ok ? await recipesResponse.json() as { recipes: PromptRecipe[] } : { recipes: [] };
+      const exemplarsPayload = exemplarsResponse.ok ? await exemplarsResponse.json() as { exemplars: WritingExemplar[] } : { exemplars: [] };
       setCharacter(payload.character);
+      setIdentityPacks(packsPayload.packs);
+      setLoraModels(packsPayload.loraModels);
+      setIdentityAssets(assetsPayload.assets);
+      setIdentityRecipes(recipesPayload.recipes);
+      setWritingExemplars(exemplarsPayload.exemplars);
+      const currentPack = packsPayload.packs.find((pack) => pack.status === "active") ?? packsPayload.packs[0];
+      if (currentPack) setBodyCanonJson(JSON.stringify(currentPack.body_canon, null, 2));
+      if (!candidateRecipeId && recipesPayload.recipes[0]) setCandidateRecipeId(recipesPayload.recipes[0].id);
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load talent profile.");
@@ -4503,6 +4658,61 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
     }, `Proposal ${status}.`);
   }
 
+  async function runIdentityAction(action: string, task: () => Promise<unknown>, success: string) {
+    setPendingAction(action);
+    setError(null);
+    setMessage(null);
+    try {
+      await task();
+      await load();
+      setMessage(success);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Identity Pack action failed.");
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function saveBodyCanon(pack: IdentityPack) {
+    await runIdentityAction("body-canon", async () => {
+      const bodyCanon = JSON.parse(bodyCanonJson) as Record<string, unknown>;
+      await patchJson(`/api/identity-packs/${pack.id}/body-canon`, { bodyCanon });
+    }, "Body canon saved as immutable pack input.");
+  }
+
+  async function calibratePack(pack: IdentityPack) {
+    await runIdentityAction("calibrate", async () => {
+      const samples = calibrationText.trim().startsWith("[")
+        ? JSON.parse(calibrationText)
+        : calibrationText.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+            const [label, similarity] = line.split(/[,:\s]+/);
+            return { label, similarity: Number(similarity) };
+          });
+      await postJson(`/api/identity-packs/${pack.id}/calibrate`, { samples });
+    }, "Identity threshold recalibrated.");
+  }
+
+  async function reviewPackCandidate(pack: IdentityPack, asset: ImageAsset, status: "approved" | "rejected") {
+    const candidate = (asset.generation_manifest?.packCandidate ?? {}) as Record<string, unknown>;
+    await runIdentityAction(`candidate:${asset.id}:${status}`, () => postJson(`/api/identity-packs/${pack.id}/references/candidate/review`, {
+      assetId: asset.id,
+      status,
+      role: String(candidate.role ?? "style_only"),
+      view: String(candidate.view ?? "front")
+    }), `Candidate ${status}.`);
+  }
+
+  async function addWritingExemplar() {
+    if (!exemplarBody.trim()) return;
+    await runIdentityAction("writing-exemplar", () => postJson(`/api/characters/${characterId}/writing-exemplars`, {
+      platform: exemplarPlatform,
+      kind: exemplarKind,
+      body: exemplarBody,
+      status: "approved"
+    }), "Writing exemplar approved and version-linked.");
+    setExemplarBody("");
+  }
+
   if (loading) {
     return <div className="notice">Loading talent profile.</div>;
   }
@@ -4514,6 +4724,10 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
   }
 
   const activeConstitution = character.constitutions.find((item) => item.is_active === 1) ?? character.constitutions[0];
+  const currentIdentityPack = identityPacks.find((pack) => pack.status === "active") ?? identityPacks[0] ?? null;
+  const packCandidateAssets = currentIdentityPack
+    ? identityAssets.filter((asset) => asset.identity_pack_id === currentIdentityPack.id && Boolean(asset.generation_manifest?.packCandidate))
+    : [];
   const profileReference =
     character.referenceImages.find((item) => item.status === "approved") ?? character.referenceImages[0] ?? null;
   const pendingCareerProposals = character.identityProposals.filter((proposal) => proposal.status === "proposed");
@@ -4582,6 +4796,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             )}
           </div>
           <div className="button-stack">
+            <button className="primary-action" type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Open Life</button>
             <button type="button" onClick={() => navigate("/insights")}>Open Audience Response</button>
             <button type="button" onClick={() => navigate(latestRun ? `/runs/${latestRun.id}` : "/runs")}>Production Logs</button>
           </div>
@@ -4618,6 +4833,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
               <p>{careerSummary.latestAudienceSignal}</p>
               <div className="button-stack">
                 <button className="primary-action" type="button" onClick={profilePrimaryAction}>{profilePrimaryActionLabel}</button>
+                <button type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Open Life</button>
                 <button type="button" onClick={() => navigate("/prompt-studio")}>Open Bookings</button>
               </div>
             </article>
@@ -4765,13 +4981,130 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
               <span>02</span>
               <h2>Look</h2>
             </div>
+            <article className="settings-preview">
+              <div className="section-heading">
+                <h2>Production Identity Pack</h2>
+                <span className={`status ${currentIdentityPack?.status === "active" ? "completed" : "needs_review"}`}>
+                  {currentIdentityPack ? `v${currentIdentityPack.version} · ${currentIdentityPack.status}` : "setup required"}
+                </span>
+              </div>
+              {!currentIdentityPack ? (
+                <div className="form-stack">
+                  <p>Mara's approved profile remains the immutable legacy origin. Create a pack before producing a new facial master.</p>
+                  <button type="button" disabled={pendingAction === "create-pack"} onClick={() => runIdentityAction("create-pack", () => postJson(`/api/characters/${characterId}/identity-packs`, {}), "Identity Pack created in building state.")}>Create Identity Pack</button>
+                </div>
+              ) : (
+                <div className="form-stack">
+                  <p>Production stays blocked until the face master, required angles, body canon, calibration set, and Flux PuLID workflow all pass.</p>
+                  <dl>
+                    <div><dt>Approved references</dt><dd>{currentIdentityPack.coverage.approvedCount}</dd></div>
+                    <div><dt>Role coverage</dt><dd>{currentIdentityPack.coverage.complete ? "Complete" : "Incomplete"}</dd></div>
+                    <div><dt>Training package</dt><dd>{currentIdentityPack.coverage.trainingReady ? "Ready" : "Needs 12–20 approved images"}</dd></div>
+                    <div><dt>Face threshold</dt><dd>{currentIdentityPack.face_threshold === null ? "Not calibrated" : currentIdentityPack.face_threshold.toFixed(4)}</dd></div>
+                    <div><dt>Active LoRA</dt><dd>{loraModels.find((model) => model.status === "active")?.comfy_model_name ?? "None · full-body is review-only"}</dd></div>
+                  </dl>
+                  <div className="compact-list">
+                    {Object.entries(currentIdentityPack.coverage.requirements).map(([requirement, complete]) => (
+                      <div key={requirement}><strong>{complete ? "✓" : "○"} {requirement.replace(/([A-Z])/g, " $1").toLowerCase()}</strong></div>
+                    ))}
+                  </div>
+
+                  {currentIdentityPack.status !== "active" && currentIdentityPack.status !== "retired" && (
+                    <>
+                      <details className="editor-drawer" open>
+                        <summary>1. Generate and approve pack references</summary>
+                        <div className="form-stack">
+                          <select value={candidateRecipeId} onChange={(event) => setCandidateRecipeId(event.target.value)}>
+                            <option value="">Select an approved prompt recipe</option>
+                            {identityRecipes.map((recipe) => <option key={recipe.id} value={recipe.id}>{compactInlineText(recipe.final_prompt ?? recipe.id, 70)}</option>)}
+                          </select>
+                          <select value={candidateStage} onChange={(event) => setCandidateStage(event.target.value)}>
+                            <option value="face_master">Face master · 6 candidates</option>
+                            <option value="face_angles">Face angles · fixed seed matrix</option>
+                            <option value="body_master">Body master · 6 candidates</option>
+                            <option value="body_angles">Body angles · fixed poses and seeds</option>
+                          </select>
+                          <button type="button" disabled={!candidateRecipeId || pendingAction === "generate-candidates"} onClick={() => runIdentityAction("generate-candidates", () => postJson(`/api/identity-packs/${currentIdentityPack.id}/generate-candidates`, { promptRecipeId: candidateRecipeId, stage: candidateStage }), "Fixed-seed candidates generated. Analyze each before approval.")}>Generate fixed candidate matrix</button>
+                        </div>
+                      </details>
+
+                      <details className="editor-drawer">
+                        <summary>2. Define body canon</summary>
+                        <div className="form-stack">
+                          <p>Keep anatomy separate from clothing: height impression, frame, shoulders, torso-to-leg ratio, posture, silhouette, natural hair, and distinguishing traits.</p>
+                          <textarea value={bodyCanonJson} onChange={(event) => setBodyCanonJson(event.target.value)} rows={10} spellCheck={false} />
+                          <button type="button" disabled={pendingAction === "body-canon"} onClick={() => saveBodyCanon(currentIdentityPack)}>Save body canon</button>
+                        </div>
+                      </details>
+
+                      <details className="editor-drawer">
+                        <summary>3. Calibrate objective face threshold</summary>
+                        <div className="form-stack">
+                          <p>Enter at least five approved and five rejected examples, one per line, such as <code>approved,0.71</code>. Overlapping groups block activation.</p>
+                          <textarea value={calibrationText} onChange={(event) => setCalibrationText(event.target.value)} placeholder={"approved,0.74\napproved,0.72\nrejected,0.49"} rows={8} />
+                          <button type="button" disabled={pendingAction === "calibrate"} onClick={() => calibratePack(currentIdentityPack)}>Calibrate threshold</button>
+                        </div>
+                      </details>
+
+                      <details className="editor-drawer">
+                        <summary>4. Record fixed regression matrix</summary>
+                        <div className="form-stack">
+                          <p>Each required scene must produce one passing candidate within three attempts, with zero known-drift false accepts.</p>
+                          <textarea value={regressionText} onChange={(event) => setRegressionText(event.target.value)} rows={14} spellCheck={false} />
+                          <button type="button" disabled={pendingAction === "regression"} onClick={() => runIdentityAction("regression", () => postJson(`/api/identity-packs/${currentIdentityPack.id}/regression`, JSON.parse(regressionText)), "Regression evidence recorded.")}>Record regression result</button>
+                        </div>
+                      </details>
+
+                      <div className="button-stack">
+                        <button type="button" disabled={!currentIdentityPack.coverage.trainingReady || pendingAction === "training-export"} onClick={() => runIdentityAction("training-export", () => postJson(`/api/identity-packs/${currentIdentityPack.id}/training-export`, {}), "Lossless LoRA training package exported under data/exports.")}>Export LoRA training package</button>
+                        <button className="primary-action" type="button" disabled={!currentIdentityPack.coverage.complete || !currentIdentityPack.coverage.trainingReady || !currentIdentityPack.calibration.separated || !currentIdentityPack.regression.passed || pendingAction === "activate-pack"} onClick={() => runIdentityAction("activate-pack", () => postJson(`/api/identity-packs/${currentIdentityPack.id}/activate`, {}), "Identity Pack activated; production identity enforcement is now enabled.")}>Activate after regression pass</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </article>
+
+            {currentIdentityPack && packCandidateAssets.length > 0 && (
+              <article className="settings-preview">
+                <div className="section-heading"><h2>Pack Candidates</h2><span>{packCandidateAssets.length} generated</span></div>
+                <div className="reference-board">
+                  {packCandidateAssets.map((asset) => {
+                    const candidate = (asset.generation_manifest?.packCandidate ?? {}) as Record<string, unknown>;
+                    return (
+                      <div key={asset.id}>
+                        <img src={`${apiBaseUrl()}/api/assets/${asset.id}/file`} alt={`${String(candidate.role ?? "identity")} candidate`} />
+                        <span>
+                          <strong>{String(candidate.role ?? "candidate")} · {String(candidate.view ?? "view")}</strong>
+                          <small>seed {String(candidate.seed ?? "unknown")} · gate {(asset.identity_gate_status ?? "not_evaluated").replaceAll("_", " ")}</small>
+                        </span>
+                        <div className="button-stack">
+                          <button type="button" onClick={() => runIdentityAction(`analyze:${asset.id}`, () => postJson(`/api/assets/${asset.id}/analyze`, {}), "Objective identity and visual QA recorded.")}>Analyze</button>
+                          <button type="button" disabled={pendingAction?.startsWith(`candidate:${asset.id}`)} onClick={() => reviewPackCandidate(currentIdentityPack, asset, "approved")}>Approve for pack</button>
+                          <button className="text-button" type="button" onClick={() => reviewPackCandidate(currentIdentityPack, asset, "rejected")}>Reject drift</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </article>
+            )}
             <EditorSection
               title="Appearance Bible"
               fields={<textarea value={appearanceBody} onChange={(event) => setAppearanceBody(event.target.value)} placeholder="Face, hair, wardrobe, palette, motifs, negatives, forbidden drift" />}
               actionLabel="Save appearance"
               onSubmit={() => submit(`/api/characters/${characterId}/appearance`, { body: appearanceBody }, "Appearance bible saved.")}
             >
-              <EntryList entries={character.appearanceProfiles.map((item) => ({ id: item.id, title: formatDate(item.created_at), body: item.body }))} />
+              <div className="compact-list">
+                {character.appearanceProfiles.map((item) => (
+                  <div key={item.id}>
+                    <strong>Version {item.version ?? "legacy"} · {item.is_active ? "active" : item.status ?? "draft"}</strong>
+                    <small>{formatDate(item.created_at)}</small>
+                    <p>{item.body}</p>
+                    {!item.is_active && <button className="text-button" type="button" onClick={() => submit(`/api/characters/${characterId}/appearance/${item.id}/activate`, {}, "Appearance Bible version activated.")}>Approve and activate</button>}
+                  </div>
+                ))}
+              </div>
             </EditorSection>
 
             <article className="settings-preview">
@@ -4791,7 +5124,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                       <img src={`${apiBaseUrl()}/api/characters/${character.id}/reference-images/${item.id}/file`} alt={`${displayName} reference ${item.status}`} />
                       <span>
                         <strong>{item.original_name}</strong>
-                        <small>{item.status.replaceAll("_", " ")} · {formatBytes(item.size_bytes)}</small>
+                        <small>{item.status.replaceAll("_", " ")} · {(item.role ?? "style_only").replaceAll("_", " ")} · {item.view ?? "view unspecified"} · {formatBytes(item.size_bytes)}</small>
                       </span>
                       <StatusChoiceGroup
                         currentStatus={item.status}
@@ -4820,7 +5153,38 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
               actionLabel="Save voice"
               onSubmit={() => submit(`/api/characters/${characterId}/voice`, { body: voiceBody }, "Voice guide saved.")}
             >
-              <EntryList entries={character.voiceGuides.map((item) => ({ id: item.id, title: formatDate(item.created_at), body: item.body }))} />
+              <div className="compact-list">
+                {character.voiceGuides.map((item) => (
+                  <div key={item.id}>
+                    <strong>Version {item.version ?? "legacy"} · {item.is_active ? "active" : item.status ?? "draft"}</strong>
+                    <small>{formatDate(item.created_at)}</small>
+                    <p>{item.body}</p>
+                    {!item.is_active && <button className="text-button" type="button" onClick={() => submit(`/api/characters/${characterId}/voice/${item.id}/activate`, {}, "Voice Bible version activated.")}>Approve and activate</button>}
+                  </div>
+                ))}
+              </div>
+            </EditorSection>
+
+            <EditorSection
+              title="Writing Exemplars"
+              fields={
+                <>
+                  <select value={exemplarPlatform} onChange={(event) => setExemplarPlatform(event.target.value)}>
+                    {['Instagram', 'Threads', 'TikTok'].map((platform) => <option key={platform}>{platform}</option>)}
+                  </select>
+                  <select value={exemplarKind} onChange={(event) => setExemplarKind(event.target.value)}>
+                    <option value="approved">Approved exemplar</option>
+                    <option value="anti_exemplar">Anti-exemplar</option>
+                  </select>
+                  <textarea value={exemplarBody} onChange={(event) => setExemplarBody(event.target.value)} placeholder="A real caption that defines the voice, or language this character must avoid" />
+                </>
+              }
+              actionLabel="Approve exemplar"
+              onSubmit={addWritingExemplar}
+            >
+              <div className="compact-list">
+                {writingExemplars.map((item) => <div key={item.id}><strong>{item.platform} · {item.kind.replaceAll("_", " ")}</strong><small>{item.status}</small><p>{item.body}</p></div>)}
+              </div>
             </EditorSection>
 
             <EditorSection
@@ -4997,11 +5361,12 @@ function EntryList({ entries }: { entries: Array<{ id: string; title: string; bo
 }
 
 function PromptStudioPage({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {
-  const [characterId, setCharacterId] = useState(data.characters[0]?.id ?? "");
+  const initialRoute = useMemo(() => readPromptRouteState(), []);
+  const [characterId, setCharacterId] = useState(initialRoute.characterId || data.characters[0]?.id || "");
   const [candidates, setCandidates] = useState<ActivityCandidate[]>([]);
   const [selectedCandidateId, setSelectedCandidateId] = useState("");
   const [briefs, setBriefs] = useState<ContentBrief[]>([]);
-  const [selectedBriefId, setSelectedBriefId] = useState("");
+  const [selectedBriefId, setSelectedBriefId] = useState(initialRoute.briefId);
   const [platform, setPlatform] = useState("Instagram");
   const [scene, setScene] = useState("A quiet studio reset with tactile props and visible process notes.");
   const [goal, setGoal] = useState("Show a daily ritual while preserving synthetic identity transparency.");
@@ -5015,9 +5380,10 @@ function PromptStudioPage({ data, navigate }: { data: AppData; navigate: (path: 
   const selectedCandidate = candidates.find((candidate) => candidate.id === selectedCandidateId) ?? candidates[0] ?? null;
   const selectedBrief = briefs.find((brief) => brief.id === selectedBriefId) ?? briefs[0] ?? null;
   const selectedCandidateExplicit = candidates.find((candidate) => candidate.id === selectedCandidateId) ?? null;
+  const isRoutedLifeBooking = Boolean(initialRoute.recipeId && selectedBrief && !selectedBrief.activity_candidate_id);
   const bookingModel = selectedCharacter ? buildBookingDeskModel({
     character: selectedCharacter,
-    candidate: selectedCandidateExplicit ?? selectedCandidate,
+    candidate: isRoutedLifeBooking ? null : selectedBrief ? selectedCandidateExplicit : selectedCandidate,
     brief: selectedBrief,
     recipe,
     platform
@@ -5039,8 +5405,10 @@ function PromptStudioPage({ data, navigate }: { data: AppData; navigate: (path: 
     {
       number: "01",
       title: "Choose booking idea",
-      state: selectedCandidateExplicit ? "Selected" : candidates.length ? "Pick one" : "Needed",
-      body: selectedCandidateExplicit
+      state: isRoutedLifeBooking ? "Life scene" : selectedCandidateExplicit ? "Selected" : candidates.length ? "Pick one" : "Needed",
+      body: isRoutedLifeBooking
+        ? selectedBrief.visual_direction ?? "Approved Life scene"
+        : selectedCandidateExplicit
         ? `${selectedCandidateExplicit.title}: ${selectedCandidateExplicit.visual_motif ?? selectedCandidateExplicit.body}`
         : "Propose booking ideas, then choose the one that should become a shoot."
     },
@@ -5094,21 +5462,59 @@ function PromptStudioPage({ data, navigate }: { data: AppData; navigate: (path: 
 
   async function refreshPlanning(nextCharacterId = characterId) {
     if (!nextCharacterId) return;
-    const [candidateResponse, briefResponse] = await Promise.all([
+    const [candidateResponse, briefResponse, recipeResponse] = await Promise.all([
       fetch(`${apiBaseUrl()}/api/activity-candidates?characterId=${nextCharacterId}`),
-      fetch(`${apiBaseUrl()}/api/content-briefs?characterId=${nextCharacterId}`)
+      fetch(`${apiBaseUrl()}/api/content-briefs?characterId=${nextCharacterId}`),
+      fetch(`${apiBaseUrl()}/api/prompt-recipes?characterId=${nextCharacterId}`)
     ]);
     const candidatePayload = (await candidateResponse.json()) as { candidates: ActivityCandidate[] };
     const briefPayload = (await briefResponse.json()) as { briefs: ContentBrief[] };
+    const recipePayload = (await recipeResponse.json()) as { recipes: PromptRecipe[] };
     setCandidates(candidatePayload.candidates);
     setBriefs(briefPayload.briefs);
-    setSelectedCandidateId(candidatePayload.candidates.find((item) => item.status === "selected")?.id ?? candidatePayload.candidates[0]?.id ?? "");
-    setSelectedBriefId(briefPayload.briefs[0]?.id ?? "");
+    const routedBrief = briefPayload.briefs.find((item) => item.id === initialRoute.briefId);
+    if (routedBrief) {
+      setSelectedBriefId(routedBrief.id);
+      setSelectedCandidateId(routedBrief.activity_candidate_id ?? "");
+      setPlatform(routedBrief.platform_targets ?? "Instagram");
+      setScene(routedBrief.visual_direction ?? "");
+      setGoal(routedBrief.goal ?? "");
+      setContentPillar(routedBrief.content_pillar ?? "experience");
+      if (selectedCharacter) setAudienceHypothesis(deriveAudienceHypothesis(selectedCharacter, null, routedBrief, routedBrief.platform_targets ?? "Instagram"));
+    } else {
+      setSelectedCandidateId(candidatePayload.candidates.find((item) => item.status === "selected")?.id ?? candidatePayload.candidates[0]?.id ?? "");
+      setSelectedBriefId(briefPayload.briefs[0]?.id ?? "");
+    }
+    const routedRecipe = recipePayload.recipes.find((item) => item.id === initialRoute.recipeId);
+    if (routedRecipe) {
+      setRecipe(routedRecipe);
+      setMessage("Life booking loaded with its compiled identity and continuity lineage.");
+    } else setRecipe(null);
   }
 
   useEffect(() => {
     refreshPlanning().catch(() => undefined);
   }, [characterId]);
+
+  useEffect(() => {
+    if (!initialRoute.briefId) return;
+    const routedBrief = briefs.find((item) => item.id === initialRoute.briefId);
+    if (!routedBrief) return;
+    setSelectedBriefId(routedBrief.id);
+    setSelectedCandidateId(routedBrief.activity_candidate_id ?? "");
+    setPlatform(routedBrief.platform_targets ?? "Instagram");
+    setScene(routedBrief.visual_direction ?? "");
+    setGoal(routedBrief.goal ?? "");
+    setContentPillar(routedBrief.content_pillar ?? "experience");
+    if (selectedCharacter) {
+      setAudienceHypothesis(deriveAudienceHypothesis(
+        selectedCharacter,
+        null,
+        routedBrief,
+        routedBrief.platform_targets ?? "Instagram"
+      ));
+    }
+  }, [briefs, initialRoute.briefId, selectedCharacter?.id]);
 
   async function generateActivities() {
     setError(null); setMessage(null);
@@ -5397,6 +5803,8 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   const analyzedCount = assets.filter((asset) => asset.latestAnalysis).length;
   const approvedCount = assets.filter((asset) => asset.status === "approved_post_asset" || asset.status === "approved_reference").length;
   const selectedAnalysis = selectedAsset?.latestAnalysis ?? null;
+  const selectedPhotography = (selectedAsset?.generation_manifest?.photography ?? null) as Record<string, unknown> | null;
+  const selectedPhotographyCapture = (selectedPhotography?.capture ?? null) as Record<string, unknown> | null;
   const assetStats = [
     { label: "Visible", value: visibleAssets.length, detail: visibleAssets.length === assets.length ? "All assets" : `${assets.length} total` },
     { label: "Analyzed", value: analyzedCount, detail: assets.length ? `${Math.round((analyzedCount / assets.length) * 100)}%` : "0%" },
@@ -5790,6 +6198,12 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
                 <span className={statusClass(selectedAsset.status)}>{assetStatusLabel(selectedAsset.status)}</span>
                 <span>{formatDate(selectedAsset.created_at)}</span>
               </div>
+              {selectedAsset.photography_profile_id && <div className="camera-archive-summary">
+                <span>{selectedAsset.derivative_role === "raw" ? "Raw capture" : "Branded finish"}</span>
+                <strong>{String(selectedPhotography?.name ?? "VAS Photography Profile")}</strong>
+                <p>{String(selectedPhotographyCapture?.cameraModel ?? "Simulated camera")}{selectedPhotographyCapture?.lensModel ? ` · ${String(selectedPhotographyCapture.lensModel)}` : ""}</p>
+                <small>Archival EXIF camera simulation · synthetic origin disclosed in EXIF and XMP</small>
+              </div>}
               {selectedAsset.latestAnalysis ? (
                 <div className="analysis-panel">
                   <div className="score-grid">
@@ -7343,6 +7757,8 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
   const [openaiApiKey, setOpenaiApiKey] = useState("");
   const [wavespeedApiKey, setWavespeedApiKey] = useState("");
   const [workflows, setWorkflows] = useState<ComfyWorkflow[]>([]);
+  const [photographyProfiles, setPhotographyProfiles] = useState<PhotographyProfile[]>([]);
+  const [photographyProfileId, setPhotographyProfileId] = useState("");
   const [workflowForm, setWorkflowForm] = useState({
     id: "",
     name: "",
@@ -7356,6 +7772,8 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
     referenceImageNode: "",
     referenceImageInput: "image",
     outputNodeIds: "",
+    rawOutputNodeIds: "",
+    finishedOutputNodeIds: "",
     defaultForTiers: "sfw_standard"
   });
   const [settingsView, setSettingsView] = useState<SettingsView>("overview");
@@ -7364,14 +7782,15 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    const [providerResponse, automationResponse, workflowResponse, recipesResponse, assetsResponse] = await Promise.all([
+    const [providerResponse, automationResponse, workflowResponse, photographyResponse, recipesResponse, assetsResponse] = await Promise.all([
       fetch(`${apiBaseUrl()}/api/settings/providers`),
       fetch(`${apiBaseUrl()}/api/settings/automation`),
       fetch(`${apiBaseUrl()}/api/settings/comfy-workflows`),
+      fetch(`${apiBaseUrl()}/api/photography-profiles`),
       fetch(`${apiBaseUrl()}/api/prompt-recipes`),
       fetch(`${apiBaseUrl()}/api/assets`)
     ]);
-    if (!providerResponse.ok || !automationResponse.ok || !workflowResponse.ok || !recipesResponse.ok || !assetsResponse.ok) {
+    if (!providerResponse.ok || !automationResponse.ok || !workflowResponse.ok || !photographyResponse.ok || !recipesResponse.ok || !assetsResponse.ok) {
       throw new Error("Unable to load settings.");
     }
     const providerPayload = (await providerResponse.json()) as { settings: ProviderSettings };
@@ -7381,6 +7800,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
       characters: CharacterSummary[];
     };
     const workflowPayload = (await workflowResponse.json()) as { workflows: ComfyWorkflow[] };
+    const photographyPayload = (await photographyResponse.json()) as { profiles: PhotographyProfile[] };
     const recipesPayload = (await recipesResponse.json()) as { recipes: PromptRecipe[] };
     const assetsPayload = (await assetsResponse.json()) as { assets: ImageAsset[] };
     const initialCharacterId = automationPayload.settings.defaultCharacterIds[0] || automationPayload.characters[0]?.id || "";
@@ -7394,6 +7814,8 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
     setAutomationStatus(automationPayload.status);
     setCharacters(automationPayload.characters);
     setWorkflows(workflowPayload.workflows);
+    setPhotographyProfiles(photographyPayload.profiles);
+    setPhotographyProfileId((current) => current || photographyPayload.profiles.find((profile) => profile.isDefault)?.id || photographyPayload.profiles[0]?.id || "");
     setManualRecipes(recipesPayload.recipes);
     setManualAssets(assetsPayload.assets);
     setManualCharacterId((current) => current || initialCharacterId);
@@ -7445,7 +7867,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
     }
   }
 
-  async function testProvider(capability: "image_generation" | "image_analysis") {
+  async function testProvider(capability: "image_generation" | "image_analysis" | "creative_text") {
     if (routingDirty) {
       setError("Save routing before testing providers.");
       return;
@@ -7478,6 +7900,8 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
       referenceImageNode: workflowForm.referenceImageNode.trim(),
       referenceImageInput: workflowForm.referenceImageInput.trim(),
       outputNodeIds: workflowForm.outputNodeIds.split(",").map((item) => item.trim()).filter(Boolean),
+      rawOutputNodeIds: workflowForm.rawOutputNodeIds.split(",").map((item) => item.trim()).filter(Boolean),
+      finishedOutputNodeIds: workflowForm.finishedOutputNodeIds.split(",").map((item) => item.trim()).filter(Boolean),
       defaultForTiers: workflowForm.defaultForTiers.split(",").map((item) => item.trim()).filter(Boolean)
     };
   }
@@ -7496,6 +7920,8 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
       referenceImageNode: workflow.reference_image_node ?? "",
       referenceImageInput: workflow.reference_image_input ?? "image",
       outputNodeIds: workflow.output_node_ids.join(", "),
+      rawOutputNodeIds: (workflow.raw_output_node_ids ?? []).join(", "),
+      finishedOutputNodeIds: (workflow.finished_output_node_ids ?? []).join(", "),
       defaultForTiers: workflow.default_for_tiers.join(", ") || "sfw_standard"
     });
     setWorkflowEditorOpen(true);
@@ -7516,6 +7942,8 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
       referenceImageNode: "",
       referenceImageInput: "image",
       outputNodeIds: "",
+      rawOutputNodeIds: "",
+      finishedOutputNodeIds: "",
       defaultForTiers: "sfw_standard"
     });
     setWorkflowEditorOpen(true);
@@ -7560,6 +7988,17 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to activate workflow.");
+    }
+  }
+
+  async function preflightWorkflow(workflowId: string) {
+    setError(null);
+    setMessage(null);
+    try {
+      const payload = await postJson<{ preflight: { ready: boolean; missingNodeClasses: string[]; missingModels: string[] } }>(`/api/settings/comfy-workflows/${workflowId}/preflight`, {});
+      setMessage(payload.preflight.ready ? "Flux PuLID nodes and configured models are available in Comfy Cloud." : "Identity workflow setup is incomplete.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Comfy identity preflight failed.");
     }
   }
 
@@ -7643,6 +8082,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
   const recipeLabel = (recipe: PromptRecipe) => `${formatDate(recipe.created_at)} · ${compactInlineText(recipe.final_prompt, 54) || recipe.id.replace("prompt_recipe_", "recipe ")}`;
   const assetLabel = (asset: ImageAsset) => `${formatDate(asset.created_at)} · ${asset.status.replaceAll("_", " ")} · ${asset.provider ?? "local"}`;
   const activeWorkflow = workflows.find((workflow) => workflow.id === workflowForm.id);
+  const selectedPhotographyProfile = photographyProfiles.find((profile) => profile.id === photographyProfileId) ?? photographyProfiles[0];
   const settingsTabs = studioOps.tabs.map((tab) => (
     tab.id === "workflows" && activeWorkflow ? { ...tab, detail: activeWorkflow.name } : tab
   ));
@@ -7650,6 +8090,22 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
     .slice()
     .sort((left, right) => new Date(right.updated_at).getTime() - new Date(left.updated_at).getTime())
     .slice(0, 8);
+
+  async function savePhotographyProfile(profile: PhotographyProfile) {
+    setError(null);
+    setMessage(null);
+    try {
+      const payload = await patchJson<{ profile: PhotographyProfile }>(`/api/photography-profiles/${profile.id}`, profile);
+      setPhotographyProfiles((current) => current.map((item) => item.id === payload.profile.id ? payload.profile : item));
+      setMessage("Photography profile saved.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to save photography profile.");
+    }
+  }
+
+  function updatePhotographyProfile(update: (profile: PhotographyProfile) => PhotographyProfile) {
+    setPhotographyProfiles((current) => current.map((profile) => profile.id === photographyProfileId ? update(profile) : profile));
+  }
 
   async function saveAutomation() {
     setError(null);
@@ -7889,6 +8345,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
                 <button type="button" onClick={resetRouting} disabled={!routingDirty}>Reset</button>
                 <button type="button" onClick={() => testProvider("image_generation")} disabled={routingDirty || imageProviderNeedsComfyWorkflow}>Test Production</button>
                 <button type="button" onClick={() => testProvider("image_analysis")} disabled={routingDirty}>Test Quality Review</button>
+                <button type="button" onClick={() => testProvider("creative_text")} disabled={routingDirty}>Test Life Planner</button>
               </div>
             </div>
           </article>
@@ -7900,6 +8357,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
                 <label>Base URL<input value={settings.hermesBaseUrl} onChange={(event) => update({ hermesBaseUrl: event.target.value })} /></label>
                 <label>Generation path<input value={settings.hermesImageGenerationPath} onChange={(event) => update({ hermesImageGenerationPath: event.target.value })} /></label>
                 <label>Analysis path<input value={settings.hermesImageAnalysisPath} onChange={(event) => update({ hermesImageAnalysisPath: event.target.value })} /></label>
+                <label>Life planning path<input value={settings.hermesTextGenerationPath} onChange={(event) => update({ hermesTextGenerationPath: event.target.value })} /></label>
                 <label>API key<input type="password" value={hermesApiKey} onChange={(event) => setHermesApiKey(event.target.value)} placeholder={settings.hasHermesApiKey ? "Saved key hidden" : "Optional"} /></label>
               </div>
             </details>
@@ -7948,11 +8406,12 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
                   <div key={workflow.id} className={workflow.id === workflowForm.id ? "workflow-card selected" : "workflow-card"}>
                     <div>
                       <strong>{workflow.name}</strong>
-                      <small>{workflow.status} · {workflow.default_for_tiers.join(", ") || "unassigned"}{workflow.validation_error ? ` · ${workflow.validation_error}` : ""}</small>
+                      <small>v{workflow.version ?? 1} · {workflow.status} · {workflow.identity_method ?? "no identity method"} · {workflow.base_model_family ?? "unknown base"} · {workflow.default_for_tiers.join(", ") || "unassigned"}{workflow.validation_error ? ` · ${workflow.validation_error}` : ""}</small>
                     </div>
                     <div className="inline-actions">
                       <button type="button" onClick={() => editWorkflow(workflow)}>Edit</button>
                       <button type="button" onClick={() => validateWorkflow(workflow.id)}>Validate</button>
+                      <button type="button" onClick={() => preflightWorkflow(workflow.id)}>PuLID preflight</button>
                       <button type="button" onClick={() => activateWorkflow(workflow.id, "sfw_standard")}>SFW</button>
                       <button type="button" onClick={() => activateWorkflow(workflow.id, "sfw_sensitive")}>Sensitive</button>
                       <button type="button" onClick={() => activateWorkflow(workflow.id, "mature_adult")}>Mature</button>
@@ -7983,7 +8442,11 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
                   <label>Reference node<input value={workflowForm.referenceImageNode} onChange={(event) => setWorkflowForm({ ...workflowForm, referenceImageNode: event.target.value })} /></label>
                   <label>Reference input<input value={workflowForm.referenceImageInput} onChange={(event) => setWorkflowForm({ ...workflowForm, referenceImageInput: event.target.value })} /></label>
                 </div>
-                <label>Output nodes<input value={workflowForm.outputNodeIds} onChange={(event) => setWorkflowForm({ ...workflowForm, outputNodeIds: event.target.value })} placeholder="comma separated" /></label>
+                <label>All output nodes<input value={workflowForm.outputNodeIds} onChange={(event) => setWorkflowForm({ ...workflowForm, outputNodeIds: event.target.value })} placeholder="14, 20" /></label>
+                <div className="metric-grid">
+                  <label>Raw output nodes<input value={workflowForm.rawOutputNodeIds} onChange={(event) => setWorkflowForm({ ...workflowForm, rawOutputNodeIds: event.target.value })} placeholder="14" /></label>
+                  <label>Finished output nodes<input value={workflowForm.finishedOutputNodeIds} onChange={(event) => setWorkflowForm({ ...workflowForm, finishedOutputNodeIds: event.target.value })} placeholder="20" /></label>
+                </div>
                 <label>Default tiers<input value={workflowForm.defaultForTiers} onChange={(event) => setWorkflowForm({ ...workflowForm, defaultForTiers: event.target.value })} /></label>
                 <div className="button-stack">
                   <button className="primary-action" type="button" onClick={saveWorkflow}>Save workflow</button>
@@ -7995,6 +8458,49 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
               <button className="primary-action" type="button" onClick={resetWorkflowForm}>Add workflow</button>
             )}
           </article>
+        </section>
+      )}
+      {settingsView === "photography" && (
+        <section className="settings-grid settings-workbench photography-workbench">
+          <article className="settings-preview settings-primary-panel photography-profile-summary">
+            <div className="section-heading"><h2>Photography Direction</h2><span>{selectedPhotographyProfile?.status ?? "Not configured"}</span></div>
+            {selectedPhotographyProfile ? <>
+              <label>House profile
+                <select value={selectedPhotographyProfile.id} onChange={(event) => setPhotographyProfileId(event.target.value)}>
+                  {photographyProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                </select>
+              </label>
+              <p>{selectedPhotographyProfile.description}</p>
+              <div className="life-tag-row">{selectedPhotographyProfile.brandTags.map((tag) => <em key={tag}>{tag}</em>)}</div>
+              <dl>
+                <div><dt>Camera profile</dt><dd>{selectedPhotographyProfile.capture.cameraModel}</dd></div>
+                <div><dt>Lens</dt><dd>{selectedPhotographyProfile.capture.lensModel}</dd></div>
+                <div><dt>Exposure</dt><dd>{selectedPhotographyProfile.capture.focalLengthMm}mm · f/{selectedPhotographyProfile.capture.aperture} · {selectedPhotographyProfile.capture.shutterSpeed} · ISO {selectedPhotographyProfile.capture.iso}</dd></div>
+                <div><dt>Workflow</dt><dd>{selectedPhotographyProfile.comfyWorkflowId ?? "Not linked"}</dd></div>
+              </dl>
+              <div className="notice photography-simulation-notice"><strong>Simulated camera metadata</strong><p>Archival JPEGs contain camera and lens EXIF for cataloging. VAS also writes an explicit synthetic-image disclosure and a camera-simulation marker into EXIF and XMP.</p></div>
+            </> : <EmptyState title="No photography profile" body="Seed a house photography profile through the API before production." />}
+          </article>
+          {selectedPhotographyProfile && <article className="settings-preview photography-profile-editor">
+            <div className="section-heading"><h2>Capture + Finish</h2><span>v{selectedPhotographyProfile.version}</span></div>
+            <div className="form-stack">
+              <div className="metric-grid">
+                <label>Camera model<input value={selectedPhotographyProfile.capture.cameraModel} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,cameraModel:event.target.value}}))} /></label>
+                <label>Lens model<input value={selectedPhotographyProfile.capture.lensModel} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,lensModel:event.target.value}}))} /></label>
+                <label>Focal length<input type="number" min="8" max="1200" value={selectedPhotographyProfile.capture.focalLengthMm} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,focalLengthMm:Number(event.target.value)}}))} /></label>
+                <label>Aperture<input type="number" min="0.7" max="64" step="0.1" value={selectedPhotographyProfile.capture.aperture} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,aperture:Number(event.target.value)}}))} /></label>
+                <label>Shutter<input value={selectedPhotographyProfile.capture.shutterSpeed} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,shutterSpeed:event.target.value}}))} /></label>
+                <label>ISO<input type="number" min="25" max="409600" value={selectedPhotographyProfile.capture.iso} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,iso:Number(event.target.value)}}))} /></label>
+                <label>Contrast<input type="number" min="0.5" max="1.5" step="0.01" value={selectedPhotographyProfile.finish.contrastFactor} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,finish:{...profile.finish,contrastFactor:Number(event.target.value)}}))} /></label>
+                <label>Film grain<input type="number" min="0" max="1" step="0.01" value={selectedPhotographyProfile.finish.grainStrength} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,finish:{...profile.finish,grainStrength:Number(event.target.value)}}))} /></label>
+                <label>Sharpening<input type="number" min="0" max="1" step="0.01" value={selectedPhotographyProfile.finish.sharpenAmount} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,finish:{...profile.finish,sharpenAmount:Number(event.target.value)}}))} /></label>
+                <label>JPEG quality<input type="number" min="80" max="100" value={selectedPhotographyProfile.finish.jpegQuality} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,finish:{...profile.finish,jpegQuality:Number(event.target.value)}}))} /></label>
+              </div>
+              <label>Prompt direction<textarea value={selectedPhotographyProfile.positivePrompt} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,positivePrompt:event.target.value}))} /></label>
+              <label>Negative constraints<textarea value={selectedPhotographyProfile.negativePrompt} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,negativePrompt:event.target.value}))} /></label>
+              <button className="primary-action" type="button" onClick={() => savePhotographyProfile(selectedPhotographyProfile)}>Save Photography Profile</button>
+            </div>
+          </article>}
         </section>
       )}
       {settingsView === "audit" && (
@@ -8161,6 +8667,7 @@ export function App() {
   const { data, loading, error } = useAppData();
   const runDetailMatch = path.match(/^\/runs\/([^/]+)$/);
   const characterDetailMatch = path.match(/^\/characters\/([^/]+)$/);
+  const characterLifeMatch = path.match(/^\/characters\/([^/]+)\/life$/);
 
   const content = useMemo(() => {
     if (path === "/") {
@@ -8177,6 +8684,9 @@ export function App() {
     }
     if (path === "/characters" || path === "/talent") {
       return <CharactersPage data={data} loading={loading} error={error} navigate={navigate} />;
+    }
+    if (characterLifeMatch) {
+      return <LifePage characterId={characterLifeMatch[1]} navigate={navigate} />;
     }
     if (characterDetailMatch) {
       return <CharacterProfilePage characterId={characterDetailMatch[1]} data={data} navigate={navigate} />;
@@ -8207,7 +8717,7 @@ export function App() {
     }
     const item = navItems.find((navItem) => navItem.path === path);
     return <PlaceholderPage title={item?.label ?? "Not Found"} />;
-  }, [characterDetailMatch, data, error, loading, navigate, path, runDetailMatch]);
+  }, [characterDetailMatch, characterLifeMatch, data, error, loading, navigate, path, runDetailMatch]);
 
   return (
     <AppShell data={data} error={error} path={path} navigate={navigate}>

@@ -23,6 +23,9 @@ import { analyzeImageAsset, generateImageFromPromptRecipe, reviewAsset } from ".
 import { createDraftPackageRun } from "../drafts/draftPackaging";
 import { getProviderSettings } from "../providers/providerSettings";
 import { RunService } from "../runs/runService";
+import { LifeService } from "../life/lifeService";
+import { getDefaultPhotographyProfile } from "../photography/profiles";
+import { getLifeProfile, listLifeArcs } from "../life/repositories";
 
 export interface AutomationSettings {
   enableDailyActivityRuns: boolean;
@@ -186,6 +189,8 @@ function composePromptForAutomation(
 ) {
   const character = getCharacterDetail(db, characterId);
   if (!character) throw new Error(`Character not found: ${characterId}`);
+  const photographyProfile = getDefaultPhotographyProfile(db);
+  if (!photographyProfile) throw new Error("An active Photography Profile is required before automation can compose a prompt.");
   const platform = settings.defaultPlatforms[0] ?? "Instagram";
   const brief = insertContentBrief(db, {
     characterId,
@@ -198,6 +203,7 @@ function composePromptForAutomation(
     captionAngle: `A concise process-aware caption for ${candidate.title}.`,
     disclosureFlags: "synthetic media disclosure",
     desiredOutputs: `${settings.maxImagesPerRun} image candidate(s), social caption variants`,
+    photographyProfileId: photographyProfile.id,
     body: { source: "automation", candidateId: candidate.id }
   });
   runService.appendRunEvent(runId, "brief.created", "Automation created a content brief from the selected activity.", {
@@ -215,13 +221,15 @@ function composePromptForAutomation(
     scene: `${candidate.title}: ${candidate.body}. Location fiction: ${candidate.location_fiction ?? "unspecified"}. Visual motif: ${candidate.visual_motif ?? "unspecified"}.`,
     platform: persona?.body ?? `${platform} platform persona.`,
     campaign: brief.goal,
-    negativePrompt: "identity drift, inconsistent face, undisclosed real-world claims, automatic publishing, low-quality hands, extra limbs"
+    photographyDirection: photographyProfile.positivePrompt,
+    negativePrompt: `identity drift, inconsistent face, undisclosed real-world claims, automatic publishing, low-quality hands, extra limbs, ${photographyProfile.negativePrompt}`
   };
   const finalPrompt = [
     `CHARACTER CORE\n${blocks.characterCore}`,
     `CONSTITUTION\n${blocks.constitution}`,
     `APPEARANCE BIBLE\n${blocks.appearance}`,
     `SCENE\n${blocks.scene}`,
+    `PHOTOGRAPHY DIRECTION\n${blocks.photographyDirection}`,
     `PLATFORM\n${blocks.platform}`,
     `CAMPAIGN\n${blocks.campaign}`
   ].join("\n\n");
@@ -231,18 +239,22 @@ function composePromptForAutomation(
     contentBriefId: brief.id,
     constitutionVersionId: constitution?.id ?? null,
     appearanceProfileId: appearance?.id ?? null,
+    photographyProfileId: photographyProfile.id,
+    compilerVersion: "automation-prompt-v2-photography",
     finalPrompt,
     negativePrompt: blocks.negativePrompt,
     recipe: {
       blocks,
-      lineage: { constitutionVersionId: constitution?.id, appearanceProfileId: appearance?.id, contentBriefId: brief.id, activityCandidateId: candidate.id },
+      lineage: { constitutionVersionId: constitution?.id, appearanceProfileId: appearance?.id, contentBriefId: brief.id, activityCandidateId: candidate.id, photographyProfileId: photographyProfile.id, photographyProfileVersion: photographyProfile.version, photographyCapture: photographyProfile.capture, photographyFinish: photographyProfile.finish, photographyExif: photographyProfile.exif, photographyWorkflowId: photographyProfile.comfyWorkflowId },
+      compilerVersion: "automation-prompt-v2-photography",
       generationSettings: { provider: settings.defaultImageProvider, aspectRatio: "4:5" }
     }
   });
   runService.appendRunEvent(runId, "prompt.generated", "Automation composed a prompt recipe from identity context and activity brief.", {
     promptRecipeId: recipe.id,
     constitutionVersionId: constitution?.id ?? null,
-    appearanceProfileId: appearance?.id ?? null
+    appearanceProfileId: appearance?.id ?? null,
+    photographyProfileId: photographyProfile.id
   });
   return { brief, recipe };
 }
@@ -264,6 +276,18 @@ export async function runDailyActivityAutomation(
   const settings = { ...getAutomationSettings(db, config), ...input.overrideSettings };
   const character = getCharacterDetail(db, input.characterId);
   if (!character) throw new Error(`Character not found: ${input.characterId}`);
+  const lifeProfile = getLifeProfile(db, input.characterId);
+  if (lifeProfile?.mode === "assisted") {
+    const life = new LifeService(db, config, runService);
+    const activeArc = listLifeArcs(db, input.characterId).find((arc) => ["active", "approved"].includes(arc.status));
+    const result = activeArc ? await life.proposeExperience(activeArc.id) : await life.proposeArc(input.characterId);
+    runService.appendRunEvent(result.run.id, "scheduler.checked", "Life-enabled talent stopped at the assisted planning review gate.", {
+      source: input.source ?? "manual",
+      lifeMode: lifeProfile.mode,
+      autoSelectionSuppressed: true
+    });
+    return result;
+  }
   const totalSteps = 7;
   const run = runService.createRun({ characterId: input.characterId, type: "daily_activity", title: `${character.name} Automated Daily Activity` });
   runService.updateRunStatus(run.id, "running");

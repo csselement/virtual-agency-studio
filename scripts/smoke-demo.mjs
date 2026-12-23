@@ -112,6 +112,16 @@ async function main() {
 
   const reflection = await request(`/api/feedback/${feedback.feedback.id}/reflection-run`, { method: "POST", body: {} });
 
+  await request(`/api/characters/${characterId}/life/initialize`, {
+    method: "POST",
+    body: { timeZone: "Africa/Casablanca", mode: "assisted" }
+  });
+  const arcProposal = await request(`/api/characters/${characterId}/life-arc-proposals`, { method: "POST", body: {} });
+  await request(`/api/life-arcs/${arcProposal.arc.id}/review`, { method: "POST", body: { decision: "active" } });
+  const experienceProposal = await request(`/api/life-arcs/${arcProposal.arc.id}/experience-proposals`, { method: "POST", body: {} });
+  await request(`/api/experiences/${experienceProposal.experience.id}/review`, { method: "POST", body: { decision: "approved" } });
+  const lifeCompletion = await request(`/api/experiences/${experienceProposal.experience.id}/complete`, { method: "POST", body: { undocumented: true } });
+
   const summary = {
     characterId,
     birthRunId: birth.run.id,
@@ -124,7 +134,11 @@ async function main() {
     publishingEventId: published.event.id,
     feedbackId: feedback.feedback.id,
     reflectionRunId: reflection.run.id,
-    proposalKinds: reflection.proposals.map((proposal) => proposal.kind)
+    proposalKinds: reflection.proposals.map((proposal) => proposal.kind),
+    lifeArcId: arcProposal.arc.id,
+    experienceId: experienceProposal.experience.id,
+    emotion: lifeCompletion.emotion.primary,
+    lifeMemoryCount: lifeCompletion.detail.memories.length
   };
   console.log(JSON.stringify(summary, null, 2));
 }
@@ -133,4 +147,3 @@ main().catch((error) => {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });
-

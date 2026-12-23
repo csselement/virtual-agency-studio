@@ -5940,6 +5940,339 @@ h1 {
   }
 }
 
+/* Talent Life */
+.life-heading {
+  align-items: end;
+}
+
+.life-heading p {
+  max-width: 680px;
+  margin: 8px 0 0;
+  color: var(--color-muted);
+}
+
+.life-mode-badge,
+.life-tag-row em {
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  padding: 6px 10px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-style: normal;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.life-onboarding {
+  max-width: 760px;
+  padding: 48px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.life-onboarding > span,
+.life-now-card > span,
+.life-decision-card > span,
+.life-scene-card > span,
+.life-memory-grid article > span {
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.life-onboarding h2 {
+  margin: 12px 0;
+  font: 400 clamp(28px, 5vw, 48px)/1.08 var(--font-display);
+}
+
+.life-now-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--grid-gap);
+  margin-bottom: var(--section-gap-y);
+}
+
+.life-now-card,
+.life-planner-panel,
+.life-continuity-panel,
+.life-section,
+.life-profile-details {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.life-now-card {
+  min-height: 190px;
+  padding: 20px;
+}
+
+.life-now-card--primary {
+  background: var(--color-rail);
+  color: #fafaf9;
+}
+
+.life-now-card--primary > span,
+.life-now-card--primary p,
+.life-now-card--primary small {
+  color: #d6d3d1;
+}
+
+.life-now-card strong {
+  display: block;
+  margin: 18px 0 10px;
+  font: 400 23px/1.18 var(--font-display);
+}
+
+.life-now-card p {
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.life-meter-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.life-meter-list label {
+  display: grid;
+  grid-template-columns: 76px 1fr 42px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.life-meter-list b {
+  text-align: right;
+}
+
+.life-meter-list meter,
+.life-profile-grid meter {
+  width: 100%;
+}
+
+.life-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(280px, .75fr);
+  gap: var(--grid-gap);
+  margin-bottom: var(--section-gap-y);
+}
+
+.life-planner-panel,
+.life-continuity-panel,
+.life-section {
+  padding: 24px;
+}
+
+.life-empty {
+  padding: 22px;
+  margin: 12px 0;
+  border: 1px dashed var(--color-border-strong);
+  background: var(--color-surface-muted);
+}
+
+.life-empty p {
+  margin-bottom: 0;
+  color: var(--color-muted);
+}
+
+.life-decision-card {
+  margin-top: 16px;
+  padding: 20px;
+  border-left: 3px solid var(--color-heading);
+  background: var(--color-surface-muted);
+}
+
+.life-decision-card h3,
+.life-experience h3,
+.life-scene-card h4 {
+  margin: 8px 0;
+}
+
+.life-decision-card blockquote {
+  margin: 16px 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--color-border-strong);
+  color: var(--color-muted);
+}
+
+.life-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0;
+}
+
+.life-needs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0 24px;
+}
+
+.life-needs-grid div {
+  padding: 12px;
+  background: var(--color-surface-muted);
+}
+
+.life-needs-grid span,
+.life-needs-grid strong {
+  display: block;
+}
+
+.life-needs-grid span {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.life-continuity-list div {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.life-section {
+  margin-bottom: var(--section-gap-y);
+}
+
+.life-timeline {
+  display: grid;
+  gap: 14px;
+}
+
+.life-experience {
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-border-strong);
+}
+
+.life-experience--completed {
+  border-left-color: var(--color-rail);
+}
+
+.life-experience-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.life-experience-header > strong {
+  align-self: start;
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.life-scene-grid,
+.life-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.life-scene-card,
+.life-memory-grid article {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+}
+
+.life-scene-card p,
+.life-memory-grid p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.life-memory-grid article.is-retracted {
+  opacity: .55;
+}
+
+.life-profile-details {
+  margin-bottom: var(--section-gap-y);
+  padding: 0;
+}
+
+.life-profile-details summary {
+  display: flex;
+  justify-content: space-between;
+  padding: 18px 22px;
+  cursor: pointer;
+}
+
+.life-profile-details summary strong {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.life-profile-details > div,
+.life-profile-details > pre {
+  margin: 0;
+  padding: 22px;
+  border-top: 1px solid var(--color-border);
+}
+
+.life-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.life-profile-grid label {
+  display: grid;
+  grid-template-columns: 110px 1fr 50px;
+  gap: 10px;
+  align-items: center;
+}
+
+.life-profile-grid select {
+  grid-column: 2 / -1;
+}
+
+@media (max-width: 1000px) {
+  .life-now-grid,
+  .life-scene-grid,
+  .life-memory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .life-workbench {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .life-now-grid,
+  .life-scene-grid,
+  .life-memory-grid,
+  .life-profile-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .life-onboarding,
+  .life-planner-panel,
+  .life-continuity-panel,
+  .life-section {
+    padding: 18px;
+  }
+
+  .life-experience-header {
+    display: block;
+  }
+
+  .life-profile-grid label {
+    grid-template-columns: 1fr;
+  }
+
+  .life-profile-grid select {
+    grid-column: 1;
+  }
+}
+
 @media (min-width: 901px) {
   .priority-board,
   .content-grid,
@@ -10198,4 +10531,56 @@ summary {
   .strategy-talent dl {
     grid-template-columns: 1fr;
   }
+}
+
+.photography-profile-summary dl {
+  margin-block: 20px 0;
+}
+
+.photography-simulation-notice {
+  margin-top: 16px;
+}
+
+.photography-simulation-notice p {
+  margin: 6px 0 0;
+}
+
+.photography-profile-editor textarea {
+  min-height: 112px;
+}
+
+.life-scene-photography {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--color-muted);
+  font-size: 11px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.life-scene-photography small {
+  letter-spacing: 0;
+  line-height: 1.45;
+  text-transform: none;
+}
+
+.camera-archive-summary {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+}
+
+.camera-archive-summary span,
+.camera-archive-summary small {
+  color: var(--color-muted);
+  font-size: 11px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.camera-archive-summary p {
+  margin: 0;
 }

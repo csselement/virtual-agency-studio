@@ -2,6 +2,9 @@
 
 Virtual Agency Studio is a local-first operating desk for AI influencer characters. It is designed around one repeatable cycle: create a character, produce assets, review outputs, publish manually, log feedback, and use that feedback to propose identity evolution.
 
+
+Repeatable external LoRA training operations are captured in the repo-local `$train-vas-lora` skill under `.agents/skills/train-vas-lora/`. It covers package verification, RunPod persistence, AI Toolkit preflight and launch, monitoring, recovery, artifact verification, and cost-safe shutdown; model acceptance and VAS activation remain human-gated.
+
 The product is not intended to be a fully autonomous social media account. Automation can draft, generate, analyze, package, and reflect. A human operator still approves publishing and all durable character identity changes.
 
 ## Core Principles

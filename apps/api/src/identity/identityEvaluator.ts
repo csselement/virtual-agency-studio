@@ -1,0 +1,46 @@
+import { readFileSync } from "node:fs";
+
+export interface IdentityEvaluationResult {
+  available: boolean;
+  faceCount: number | null;
+  similarity: number | null;
+  model: string | null;
+  models?: unknown;
+  error?: string;
+}
+
+export async function evaluateIdentity(
+  evaluatorUrl: string,
+  referencePath: string,
+  candidatePath: string
+): Promise<IdentityEvaluationResult> {
+  try {
+    const response = await fetch(new URL("/compare", evaluatorUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        referenceBase64: readFileSync(referencePath).toString("base64"),
+        candidateBase64: readFileSync(candidatePath).toString("base64")
+      }),
+      signal: AbortSignal.timeout(30_000)
+    });
+    const payload = await response.json() as Record<string, unknown>;
+    if (!response.ok) {
+      return { available: true, faceCount: null, similarity: null, model: null, error: String(payload.error ?? `Evaluator returned ${response.status}`) };
+    }
+    const faceCount = Number(payload.faceCount);
+    const similarity = Number(payload.similarity);
+    if (!Number.isInteger(faceCount) || !Number.isFinite(similarity) || similarity < -1 || similarity > 1) {
+      return { available: true, faceCount: Number.isInteger(faceCount) ? faceCount : null, similarity: null, model: String(payload.model ?? "unknown"), error: "Evaluator returned invalid scores" };
+    }
+    return { available: true, faceCount, similarity, model: String(payload.model ?? "opencv-yunet-sface"), models: payload.models };
+  } catch (error) {
+    return {
+      available: false,
+      faceCount: null,
+      similarity: null,
+      model: null,
+      error: error instanceof Error ? error.message : "Identity evaluator unavailable"
+    };
+  }
+}

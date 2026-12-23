@@ -9,5 +9,13 @@ data/agency.sqlite
 apps/api/data
 data/assets/*
 data/exports/*
+data/models/*
 !data/assets/.gitkeep
 !data/exports/.gitkeep
+!data/models/.gitkeep
+
+.venv-identity/
+__pycache__/
+*.pyc
+data/*.sqlite*
+docs/identity/*-rollout-20*.md

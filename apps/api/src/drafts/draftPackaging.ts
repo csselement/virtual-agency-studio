@@ -8,17 +8,20 @@ import {
   getContentBrief,
   getDraft,
   getPromptRecipe,
+  getSetting,
   insertDraft,
   insertPlatformVariant,
   insertPublishingEvent,
   insertPublishingPackage,
   listPlatformVariants,
+  updatePlatformVariant,
   updateDraftStatus,
   type AssetSummary,
   type CharacterDetail,
   type ContentBrief,
   type DraftSummary
 } from "../db/repositories";
+import { listWritingExemplars } from "../identity/identityPacks";
 import { RunService } from "../runs/runService";
 
 const platforms = ["instagram", "tiktok", "threads", "generic"] as const;
@@ -98,9 +101,16 @@ export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runSer
     throw new Error(`Asset must be approved or candidate before draft packaging. Current status: ${asset.status}`);
   }
   if (!asset.character_id) throw new Error("Asset is missing character lineage.");
+  if ((getSetting(db, "identityEnforcementMode") ?? "shadow") === "enforced" && asset.identity_gate_status !== "passed") {
+    throw new Error("Asset must pass the active Identity Pack gate before draft packaging.");
+  }
   const recipe = asset.prompt_recipe_id ? getPromptRecipe(db, asset.prompt_recipe_id) : undefined;
   const brief = recipe?.content_brief_id ? getContentBrief(db, recipe.content_brief_id) : undefined;
   const character = getCharacterDetail(db, asset.character_id);
+  const activeVoice = character?.voiceGuides.find((guide) => guide.is_active === 1 && guide.status === "approved") ?? null;
+  const voiceExemplars = listWritingExemplars(db, asset.character_id)
+    .filter((exemplar) => exemplar.status === "approved")
+    .slice(0, 5);
   const analysis = asset.latestAnalysis;
   const title = `Post package for ${asset.id.replace("asset_", "").slice(0, 8)}`;
   const summary = brief?.goal ?? analysis?.summary ?? "Draft created from approved image asset.";
@@ -117,7 +127,10 @@ export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runSer
     status: "needs_review",
     title,
     body: summary,
-    summary
+    summary,
+    voiceGuideId: activeVoice?.id ?? null,
+    voiceExemplarIds: voiceExemplars.map((exemplar) => String(exemplar.id)),
+    voiceGateStatus: "needs_human_review"
   });
 
   for (const platform of platforms) {
@@ -147,11 +160,85 @@ export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runSer
 
 export function reviewDraft(db: AppDatabase, runService: RunService, draftId: string, status: string, reason?: string) {
   const draft = updateDraftStatus(db, draftId, status);
+  if (["approved", "exported"].includes(status)) {
+    db.prepare("update drafts set voice_gate_status = 'human_approved', updated_at = ? where id = ?").run(new Date().toISOString(), draftId);
+  }
   if (draft.run_id) {
     runService.recordRunDecision(draft.run_id, `draft.${status}`, reason ?? "Manual draft review action.");
     runService.appendRunEvent(draft.run_id, status === "rejected" ? "human.rejected" : "human.approved", `Draft marked ${status}.`, { draftId, status });
   }
   return getDraft(db, draftId)!;
+}
+
+function parseHermesJson(content: string) {
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? content;
+  const start = fenced.indexOf("{");
+  const end = fenced.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("Hermes voice review did not return a JSON object");
+  return JSON.parse(fenced.slice(start, end + 1)) as Record<string, unknown>;
+}
+
+export async function generateAndReviewDraftVoice(db: AppDatabase, config: ApiConfig, runService: RunService, draftId: string) {
+  const draft = getDraft(db, draftId);
+  if (!draft) throw new Error(`Draft not found: ${draftId}`);
+  const character = getCharacterDetail(db, draft.character_id);
+  const activeVoice = character?.voiceGuides.find((guide) => guide.id === draft.voice_guide_id && guide.is_active === 1 && guide.status === "approved");
+  const exemplars = listWritingExemplars(db, draft.character_id).filter((item) => draft.voice_exemplar_ids.includes(String(item.id)) && item.status === "approved");
+  const apiKey = getSetting(db, "hermesApiKey") ?? config.hermesApiKey;
+  if (!activeVoice || exemplars.length < 3 || !apiKey) {
+    db.prepare("update drafts set voice_gate_status = 'needs_human_review', updated_at = ? where id = ?").run(new Date().toISOString(), draftId);
+    if (draft.run_id) runService.appendRunEvent(draft.run_id, "review.required", "Hermes voice generation unavailable or fewer than three approved exemplars; draft remains human-reviewable.", { draftId, hasActiveVoice: Boolean(activeVoice), exemplarCount: exemplars.length, hasHermesApiKey: Boolean(apiKey) });
+    return { draft: getDraft(db, draftId)!, available: false };
+  }
+  const variants = listPlatformVariants(db, draftId);
+  const baseUrl = getSetting(db, "hermesBaseUrl") ?? config.hermesBaseUrl;
+  const prompt = {
+    character: character?.name,
+    activeVoiceBible: activeVoice.body,
+    platformPersonas: character?.platformPersonas ?? [],
+    approvedCanon: character?.canon.filter((item) => item.status === "approved") ?? [],
+    relevantMemory: character?.memory.slice(0, 8) ?? [],
+    exemplars: exemplars.map((item) => ({ id: item.id, platform: item.platform, kind: item.kind, body: item.body })),
+    draftContext: draft.summary,
+    variants: variants.map((item) => ({ platform: item.platform, caption: item.caption }))
+  };
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: getSetting(db, "hermesTextModel") ?? "hermes-3",
+        temperature: 0.35,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: "Generate platform captions in the active Voice Bible, then independently review them. Never invent claims. Return JSON with passed boolean, issues array, and variants array containing platform, caption, bannedLanguage, inventedClaims, platformFit, exemplarAdherence, and notes." },
+          { role: "user", content: JSON.stringify(prompt) }
+        ]
+      }),
+      signal: AbortSignal.timeout(60_000)
+    });
+    if (!response.ok) throw new Error(`Hermes voice review returned HTTP ${response.status}`);
+    const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const reviewed = parseHermesJson(payload.choices?.[0]?.message?.content ?? "");
+    const reviewedVariants = Array.isArray(reviewed.variants) ? reviewed.variants as Array<Record<string, unknown>> : [];
+    const matched = variants.map((variant) => reviewedVariants.find((item) => String(item.platform).toLowerCase() === variant.platform.toLowerCase()));
+    const structurallyPassed = reviewed.passed === true && reviewedVariants.length >= 3 && matched.every((result) =>
+      Boolean(result && typeof result.caption === "string" && result.bannedLanguage !== true && result.inventedClaims !== true && result.platformFit !== false && result.exemplarAdherence !== false)
+    );
+    for (const variant of variants) {
+      const result = reviewedVariants.find((item) => String(item.platform).toLowerCase() === variant.platform.toLowerCase());
+      if (!result || typeof result.caption !== "string") continue;
+      updatePlatformVariant(db, variant.id, { caption: result.caption, notes: String(result.notes ?? "Hermes voice review completed."), status: structurallyPassed ? "voice_passed" : "draft" });
+    }
+    const gate = structurallyPassed ? "passed" : "needs_human_review";
+    db.prepare("update drafts set voice_gate_status = ?, updated_at = ? where id = ?").run(gate, new Date().toISOString(), draftId);
+    if (draft.run_id) runService.appendRunEvent(draft.run_id, "draft.voice_reviewed", `Hermes structured voice gate: ${gate}.`, { draftId, voiceGuideId: activeVoice.id, exemplarIds: exemplars.map((item) => item.id), review: reviewed });
+    return { draft: getDraft(db, draftId)!, available: true, review: reviewed };
+  } catch (error) {
+    db.prepare("update drafts set voice_gate_status = 'needs_human_review', updated_at = ? where id = ?").run(new Date().toISOString(), draftId);
+    if (draft.run_id) runService.appendRunEvent(draft.run_id, "review.required", "Hermes voice review failed; automatic readiness is blocked.", { draftId, error: error instanceof Error ? error.message : "Voice review failed" });
+    return { draft: getDraft(db, draftId)!, available: false, error: error instanceof Error ? error.message : "Voice review failed" };
+  }
 }
 
 export function exportDraftPackage(db: AppDatabase, config: ApiConfig, runService: RunService, draftId: string) {
@@ -200,6 +287,10 @@ export function markDraftPublished(
 ) {
   const draft = getDraft(db, draftId);
   if (!draft) throw new Error(`Draft not found: ${draftId}`);
+  if ((getSetting(db, "identityEnforcementMode") ?? "shadow") === "enforced") {
+    if (draft.asset?.identity_gate_status !== "passed") throw new Error("Draft asset has not passed the Identity Pack gate.");
+    if (!['human_approved', 'passed'].includes(draft.voice_gate_status)) throw new Error("Draft voice requires human approval before publishing.");
+  }
   const event = insertPublishingEvent(db, {
     draftId,
     platform: input.platform,

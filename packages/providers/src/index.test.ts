@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   ComfyUICloudImageGenerationProvider,
+  HermesCreativeTextProvider,
   HermesImageGenerationProvider,
   MockImageAnalysisProvider,
   MockImageGenerationProvider,
@@ -36,6 +37,13 @@ describe("mock providers", () => {
   it("fails clearly when Hermes is not configured", async () => {
     const provider = new HermesImageGenerationProvider({});
     await expect(provider.generateImage({ prompt: "demo" })).rejects.toThrow("HERMES_BASE_URL");
+  });
+
+  it("returns structured creative text from Hermes", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: '{"arc":{"title":"Test"}}' } }] }), { status: 200 }));
+    const provider = new HermesCreativeTextProvider({ baseUrl: "http://127.0.0.1:8645", apiKey: "test", generationPath: "/v1/chat/completions" });
+    const result = await provider.generateText({ prompt: "Propose an arc", context: { characterId: "char_1" } });
+    expect(result).toMatchObject({ provider: "hermes-creative-text", status: "completed", text: '{"arc":{"title":"Test"}}' });
   });
 
   it("fails clearly when WaveSpeed is missing an API key", async () => {
@@ -125,6 +133,45 @@ describe("mock providers", () => {
     expect(result.metadata.b64_json).toBe(Buffer.from("png").toString("base64"));
   });
 
+  it("preserves raw and finished Comfy outputs with explicit roles", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ prompt_id: "job_dual", node_errors: {} }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "success" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        id: "job_dual",
+        outputs: {
+          "14": { images: [{ filename: "capture-raw.png", type: "output", subfolder: "" }] },
+          "20": { images: [{ filename: "canon-finished.png", type: "output", subfolder: "" }] }
+        }
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(Buffer.from("raw"), { status: 200, headers: { "content-type": "image/png" } }))
+      .mockResolvedValueOnce(new Response(Buffer.from("finished"), { status: 200, headers: { "content-type": "image/png" } }));
+    const provider = new ComfyUICloudImageGenerationProvider({
+      baseUrl: "https://cloud.comfy.org",
+      apiKey: "test-key",
+      generationPath: "/api/prompt",
+      workflowPayload: {
+        "4": { inputs: { text: "old" }, class_type: "CLIPTextEncode" },
+        "14": { inputs: { filename_prefix: "RAW" }, class_type: "SaveImage" },
+        "20": { inputs: { filename_prefix: "FINISHED" }, class_type: "SaveImage" }
+      },
+      workflowMappings: {
+        positivePromptNode: "4", positivePromptInput: "text", outputNodeIds: ["14", "20"],
+        rawOutputNodeIds: ["14"], finishedOutputNodeIds: ["20"]
+      },
+      pollIntervalMs: 1,
+      maxPollAttempts: 1
+    });
+
+    const result = await provider.generateImage({ prompt: "Mara editorial portrait" });
+
+    expect(result.outputs?.map((output) => [output.nodeId, output.role, output.filename])).toEqual([
+      ["14", "raw", "capture-raw.png"],
+      ["20", "finished", "canon-finished.png"]
+    ]);
+    expect(result.metadata.b64_json).toBe(Buffer.from("finished").toString("base64"));
+  });
+
   it("uploads a Comfy Cloud reference image and injects the uploaded filename into the workflow", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "vas-comfy-ref-"));
     const referencePath = join(tempDir, "reference.png");
@@ -194,6 +241,48 @@ describe("mock providers", () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it("injects the exact character LoRA name and strength from the generation manifest", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ prompt_id: "job_lora", node_errors: {} }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "completed" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "job_lora", outputs: { "14": { images: [{ filename: "mara.png", type: "output", subfolder: "" }] } } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(Buffer.from("png"), { status: 200, headers: { "content-type": "image/png" } }));
+    const provider = new ComfyUICloudImageGenerationProvider({
+      baseUrl: "https://cloud.comfy.org",
+      apiKey: "test-key",
+      generationPath: "/api/prompt",
+      workflowPayload: {
+        "2": { inputs: { lora_name: "placeholder.safetensors", strength_model: 1 }, class_type: "LoraLoaderModelOnly" },
+        "4": { inputs: { text: "old" }, class_type: "CLIPTextEncode" },
+        "14": { inputs: { filename_prefix: "VAS" }, class_type: "SaveImage" }
+      },
+      workflowMappings: {
+        positivePromptNode: "4",
+        positivePromptInput: "text",
+        loraModelNode: "2",
+        loraModelInput: "lora_name",
+        loraStrengthNode: "2",
+        loraStrengthInput: "strength_model",
+        outputNodeIds: ["14"]
+      },
+      pollIntervalMs: 1,
+      maxPollAttempts: 1
+    });
+
+    await provider.generateImage({
+      prompt: "maraellison_v1 at a resort",
+      generationManifest: { lora: { modelName: "mara_ellison_flux2_dev_lora_v1.safetensors", strength: 0.8 } }
+    });
+
+    const submitted = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(submitted.prompt["2"].inputs).toMatchObject({
+      lora_name: "mara_ellison_flux2_dev_lora_v1.safetensors",
+      strength_model: 0.8
+    });
+    expect(submitted.prompt["4"].inputs.text).toBe("maraellison_v1 at a resort");
   });
 
   it("fails Comfy Cloud reference workflows before submission when no reference image is provided", async () => {

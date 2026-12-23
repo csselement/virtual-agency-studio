@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import type { AnalyzeImageResult, GenerateImageResult, ImageGenerationProvider } from "@virtual-agency/providers";
 import type { ApiConfig } from "../config";
 import type { AppDatabase } from "../db/database";
 import {
   getAsset,
+  getComfyWorkflow,
   getPromptRecipe,
   getRun,
   insertAsset,
@@ -13,9 +15,13 @@ import {
   listAssetAnalyses,
   listReferenceImages,
   updateAssetStatus,
+  updateAssetIdentityGate,
   updateProviderJob,
-  type AssetSummary
+  type AssetSummary,
+  type ComfyWorkflowSummary
 } from "../db/repositories";
+import { evaluateIdentity } from "../identity/identityEvaluator";
+import { getActiveIdentityPack, getActiveLoraModel, getIdentityPack, getLoraModel } from "../identity/identityPacks";
 import {
   getComfyImageGenerationProvider,
   getActiveComfyWorkflow,
@@ -24,8 +30,12 @@ import {
   getOpenAIImageGenerationProvider,
   getProviderSettings
 } from "../providers/providerSettings";
+import { getSetting } from "../db/repositories";
 import { fallbackReason, routeForPrompt, type ProviderOverride } from "../providers/providerRouter";
 import { RunService } from "../runs/runService";
+import { attachSceneAsset } from "../life/repositories";
+import { createArchivalDerivative } from "../photography/metadata";
+import { getDefaultPhotographyProfile, getPhotographyProfile, type PhotographyProfileRecord } from "../photography/profiles";
 import { saveAssetFile } from "../storage";
 
 const assetStates = new Set([
@@ -39,6 +49,27 @@ const assetStates = new Set([
   "published",
   "archived"
 ]);
+
+function applyPhotographyFinishToWorkflow(workflow: ComfyWorkflowSummary | undefined, profile: PhotographyProfileRecord | undefined) {
+  if (!workflow || !profile) return workflow;
+  const nextWorkflow = structuredClone(workflow.workflow);
+  for (const node of Object.values(nextWorkflow)) {
+    if (!node || typeof node !== "object") continue;
+    const record = node as { class_type?: string; inputs?: Record<string, unknown> };
+    const inputs = record.inputs ?? (record.inputs = {});
+    if (record.class_type === "ExposureAdjust") inputs.stops = profile.finish.exposureStops;
+    if (record.class_type === "AdjustContrast") inputs.factor = profile.finish.contrastFactor;
+    if (record.class_type === "LayerColor: ColorTemperature") inputs.temperature = profile.finish.temperature;
+    if (record.class_type === "BetterFilmGrain") {
+      inputs.scale = profile.finish.grainScale;
+      inputs.strength = profile.finish.grainStrength;
+      inputs.saturation = profile.finish.grainSaturation;
+      inputs.toe = profile.finish.grainToe;
+    }
+    if (record.class_type === "ImageCASharpening+") inputs.amount = profile.finish.sharpenAmount;
+  }
+  return { ...workflow, workflow: nextWorkflow };
+}
 
 function clampScore(value: unknown, fallback: number) {
   const numberValue = Number(value);
@@ -130,6 +161,105 @@ async function materializeProviderAsset(config: ApiConfig, result: GenerateImage
   });
 }
 
+type MaterializedProviderAsset = Awaited<ReturnType<typeof materializeProviderAsset>> & {
+  assetId: string;
+  role: "raw" | "finished" | "output";
+  nodeId: string | null;
+  exif?: unknown;
+  archival?: unknown;
+};
+
+async function materializeProviderAssets(
+  config: ApiConfig,
+  result: GenerateImageResult,
+  prompt: string,
+  profile: PhotographyProfileRecord | undefined,
+  lineage: { narrativeAt?: string | null; characterId?: string | null; promptRecipeId?: string | null }
+): Promise<MaterializedProviderAsset[]> {
+  if (result.provider === "mock-image-generation") {
+    return [{ ...(await materializeProviderAsset(config, result, prompt)), assetId: `asset_${randomUUID()}`, role: "output", nodeId: null }];
+  }
+  const providerOutputs = result.outputs ?? [];
+  if (providerOutputs.length > 0) {
+    return Promise.all(providerOutputs.map(async (output) => {
+      const assetId = `asset_${randomUUID()}`;
+      const originalBuffer = Buffer.from(output.b64Json, "base64");
+      if (profile && output.role === "finished") {
+        const archival = await createArchivalDerivative(originalBuffer, {
+          profile,
+          narrativeAt: lineage.narrativeAt,
+          generatedAt: new Date().toISOString(),
+          assetId,
+          characterId: lineage.characterId,
+          promptRecipeId: lineage.promptRecipeId
+        });
+        const stored = saveAssetFile(config, {
+          buffer: archival.buffer,
+          originalName: output.filename.replace(/\.[^.]+$/, ".jpg"),
+          mimeType: archival.mimeType
+        });
+        return {
+          ...stored,
+          assetId,
+          role: output.role,
+          nodeId: output.nodeId,
+          exif: archival.exif,
+          archival: { simulation: archival.simulation, captureDate: archival.captureDate, digitizedDate: archival.digitizedDate }
+        };
+      }
+      const stored = saveAssetFile(config, {
+        buffer: originalBuffer,
+        originalName: output.filename,
+        mimeType: output.mimeType
+      });
+      return { ...stored, assetId, role: output.role, nodeId: output.nodeId };
+    }));
+  }
+
+  const original = await materializeProviderAsset(config, result, prompt);
+  if (!profile || !profile.finish.preserveRaw || !original.relativePath) {
+    return [{ ...original, assetId: `asset_${randomUUID()}`, role: "output", nodeId: null }];
+  }
+  const rawAssetId = `asset_${randomUUID()}`;
+  const finishedAssetId = `asset_${randomUUID()}`;
+  const originalBuffer = readFileSync(join(config.dataDir, original.relativePath));
+  const archival = await createArchivalDerivative(originalBuffer, {
+    profile,
+    narrativeAt: lineage.narrativeAt,
+    generatedAt: new Date().toISOString(),
+    assetId: finishedAssetId,
+    characterId: lineage.characterId,
+    promptRecipeId: lineage.promptRecipeId
+  });
+  const finished = saveAssetFile(config, {
+    buffer: archival.buffer,
+    originalName: `${original.originalName.replace(/\.[^.]+$/, "")}-finished.jpg`,
+    mimeType: archival.mimeType
+  });
+  return [
+    { ...original, assetId: rawAssetId, role: "raw", nodeId: null },
+    {
+      ...finished,
+      assetId: finishedAssetId,
+      role: "finished",
+      nodeId: null,
+      exif: archival.exif,
+      archival: { simulation: archival.simulation, captureDate: archival.captureDate, digitizedDate: archival.digitizedDate }
+    }
+  ];
+}
+
+function providerResultForAudit(result: GenerateImageResult) {
+  const metadata = { ...result.metadata };
+  delete metadata.b64_json;
+  delete metadata.b64Json;
+  return {
+    ...result,
+    outputs: result.outputs?.map(({ b64Json: _b64Json, ...output }) => output),
+    metadata
+  };
+}
+
 interface NormalizedAnalysisInput {
   provider: string;
   score: number;
@@ -147,9 +277,15 @@ interface NormalizedAnalysisInput {
   raw: unknown;
 }
 
-function normalizeAnalysisResult(result: AnalyzeImageResult): NormalizedAnalysisInput {
+function normalizeAnalysisResult(
+  result: AnalyzeImageResult,
+  objective?: { identityScore: number; faceSimilarity: number | null; faceCount: number | null; gateStatus: string; evaluator?: unknown }
+): NormalizedAnalysisInput & { faceSimilarity: number | null; faceCount: number | null; identityGateStatus: string } {
   const metadata = result.metadata as Record<string, unknown>;
-  const identityScore = clampScore(metadata.identity_score ?? metadata.identityScore, Math.round(result.identityMatch * 100));
+  const providerIdentityScore = result.identityMatch <= 1 ? Math.round(result.identityMatch * 100) : Math.round(result.identityMatch);
+  const identityScore = objective && objective.faceSimilarity !== null
+    ? objective.identityScore
+    : clampScore(metadata.identity_score ?? metadata.identityScore, clampScore(providerIdentityScore, 0));
   const qualityScore = clampScore(metadata.quality_score ?? metadata.qualityScore, result.qualityNotes.length > 1 ? 78 : 86);
   const storyFitScore = clampScore(metadata.story_fit_score ?? metadata.storyFitScore, 80);
   const qualityIssues = result.qualityNotes.length ? result.qualityNotes : ["No major quality issues detected."];
@@ -175,7 +311,10 @@ function normalizeAnalysisResult(result: AnalyzeImageResult): NormalizedAnalysis
     suggestedPromptFixes: result.suggestedPromptFixes,
     altText: result.altText,
     recommendedAction,
-    raw: result
+    faceSimilarity: objective?.faceSimilarity ?? null,
+    faceCount: objective?.faceCount ?? null,
+    identityGateStatus: objective?.gateStatus ?? "needs_human_review",
+    raw: { visualQa: result, identityEvaluator: objective?.evaluator ?? null }
   };
 }
 
@@ -190,6 +329,10 @@ export async function generateImageFromPromptRecipe(
     overrideReason?: string | null;
     contentTierOverride?: string | null;
     referenceImageId?: string | null;
+    seed?: number;
+    identityPackId?: string | null;
+    loraModelId?: string | null;
+    workflowId?: string | null;
   } = {}
 ) {
   const publicApiHost = config.publicApiHost;
@@ -197,6 +340,12 @@ export async function generateImageFromPromptRecipe(
   if (!recipe) {
     throw new Error(`Prompt recipe not found: ${promptRecipeId}`);
   }
+  const recipeLineage = recipe.recipe && typeof recipe.recipe === "object"
+    ? ((recipe.recipe as Record<string, unknown>).lineage as Record<string, unknown> | undefined)
+    : undefined;
+  const photographyProfile = recipe.photography_profile_id
+    ? getPhotographyProfile(db, recipe.photography_profile_id)
+    : getDefaultPhotographyProfile(db);
   const prompt = `${recipe.final_prompt ?? JSON.stringify(recipe.recipe)}${promptSuffix}`;
   const negativePrompt = recipe.negative_prompt ?? undefined;
   const settings = getProviderSettings(db, config);
@@ -220,10 +369,22 @@ export async function generateImageFromPromptRecipe(
   runService.updateRunStatus(run.id, "running");
   const allReferences = listReferenceImages(db, recipe.character_id);
   const approvedReferences = allReferences.filter((image) => image.status === "approved");
-  const profileReferenceImage = approvedReferences[0] ?? allReferences[0] ?? null;
+  const activeIdentityPack = getActiveIdentityPack(db, recipe.character_id);
+  const identityPack = routingInput.identityPackId ? getIdentityPack(db, routingInput.identityPackId) : activeIdentityPack;
+  if (identityPack && identityPack.character_id !== recipe.character_id) throw new Error("Identity pack does not belong to the prompt character");
+  const activeLora = getActiveLoraModel(db, recipe.character_id);
+  const selectedLora = routingInput.loraModelId ? getLoraModel(db, routingInput.loraModelId) : activeLora;
+  if (selectedLora && String(selectedLora.character_id) !== recipe.character_id) throw new Error("LoRA model does not belong to the prompt character");
+  if (routingInput.loraModelId && (!identityPack || String(selectedLora?.identity_pack_id) !== identityPack.id)) {
+    throw new Error("QA LoRA override must match the requested Identity Pack");
+  }
+  const enforcementMode = getSetting(db, "identityEnforcementMode") ?? "shadow";
+  const packFacePrimary = identityPack?.references?.find((image) => image.status === "approved" && image.role === "face_primary" && image.is_primary === 1) ?? null;
+  const legacyOrigin = allReferences.find((image) => image.role === "legacy_origin" && image.status === "approved") ?? null;
+  const profileReferenceImage = packFacePrimary ?? legacyOrigin;
   const requestedReferenceImageId = routingInput.referenceImageId?.trim();
   const selectedReference = profileReferenceImage;
-  const comfyReferenceImage = approvedReferences[0] ?? null;
+  const comfyReferenceImage = profileReferenceImage;
   if (requestedReferenceImageId && requestedReferenceImageId !== profileReferenceImage?.id) {
     runService.appendRunEvent(
       run.id,
@@ -236,9 +397,30 @@ export async function generateImageFromPromptRecipe(
       }
     );
   }
-  const activeComfyWorkflow = getActiveComfyWorkflow(db, route.tier);
+  if (routingInput.workflowId && !routingInput.loraModelId) {
+    throw new Error("A Comfy workflow QA override requires an explicit LoRA model override");
+  }
+  const workflowOverride = routingInput.workflowId ? getComfyWorkflow(db, routingInput.workflowId) : undefined;
+  if (routingInput.workflowId && !workflowOverride) {
+    throw new Error(`Comfy workflow not found: ${routingInput.workflowId}`);
+  }
+  if (workflowOverride && (workflowOverride.identity_method !== "lora_flux2" || workflowOverride.base_model_family !== "flux2")) {
+    throw new Error("QA workflow override must be a native FLUX.2 LoRA identity workflow");
+  }
+  const photographyWorkflow = photographyProfile?.comfyWorkflowId
+    ? getComfyWorkflow(db, photographyProfile.comfyWorkflowId)
+    : undefined;
+  if (route.providers.includes("comfyui-cloud") && photographyProfile?.comfyWorkflowId && (!photographyWorkflow || photographyWorkflow.status !== "active" || photographyWorkflow.validation_error)) {
+    throw new Error(`Photography Profile workflow is not active and ready: ${photographyProfile.comfyWorkflowId}`);
+  }
+  const activeComfyWorkflow = applyPhotographyFinishToWorkflow(
+    workflowOverride ?? photographyWorkflow ?? getActiveComfyWorkflow(db, route.tier),
+    photographyProfile
+  );
+  const workflowIdentityMethod = String((activeComfyWorkflow as unknown as Record<string, unknown> | null)?.identity_method ?? "");
+  const hasLoraIdentity = workflowIdentityMethod === "lora_flux2" && Boolean(selectedLora);
   const requiresComfyIdentityReference = route.providers.includes("comfyui-cloud") && Boolean(activeComfyWorkflow?.reference_image_node);
-  const identityReferenceImage = requiresComfyIdentityReference ? comfyReferenceImage : selectedReference;
+  const identityReferenceImage = requiresComfyIdentityReference ? comfyReferenceImage : hasLoraIdentity ? null : selectedReference;
   const strictIdentityPromptAppend =
     "IDENTITY LOCK: preserve the same person in this scene using the approved reference image as the face anchor. Keep bone structure, eye shape, nose shape, mouth shape, jawline, and complexion continuity as the same person. Do not reinterpret facial identity.";
   const strictIdentityNegativeAppend =
@@ -253,8 +435,58 @@ export async function generateImageFromPromptRecipe(
         }
       ]
     : [];
+  const workflowHash = activeComfyWorkflow
+    ? createHash("sha256").update(JSON.stringify(activeComfyWorkflow.workflow)).digest("hex")
+    : null;
+  const seed = Number.isInteger(routingInput.seed) ? Number(routingInput.seed) : Math.floor(Math.random() * 1_000_000_000);
+  const generationManifest = {
+    identityPackId: identityPack?.id ?? null,
+    identityPackVersion: identityPack?.version ?? null,
+    enforcementMode,
+    referenceImages: referenceImages.map((image) => ({ id: image.id, sha256: identityReferenceImage?.sha256 ?? null, role: identityReferenceImage?.role ?? null })),
+    workflow: activeComfyWorkflow ? {
+      id: activeComfyWorkflow.id,
+      version: Number((activeComfyWorkflow as unknown as Record<string, unknown>).version ?? 1),
+      sha256: workflowHash,
+      identityMethod: (activeComfyWorkflow as unknown as Record<string, unknown>).identity_method ?? null,
+      baseModelFamily: (activeComfyWorkflow as unknown as Record<string, unknown>).base_model_family ?? null
+    } : null,
+    lora: selectedLora ? {
+      id: String(selectedLora.id),
+      modelName: String(selectedLora.comfy_model_name),
+      sha256: String(selectedLora.sha256),
+      strength: Number(selectedLora.strength),
+      triggerToken: String(selectedLora.trigger_token),
+      qaOverride: Boolean(routingInput.loraModelId)
+    } : null,
+    seed,
+    promptRecipeId,
+    promptLineage: {
+      contentBriefId: recipe.content_brief_id,
+      constitutionVersionId: recipe.constitution_version_id,
+      appearanceProfileId: recipe.appearance_profile_id,
+      experienceSceneId: recipe.experience_scene_id,
+      emotionSnapshotId: recipe.emotion_snapshot_id,
+      compilerVersion: recipe.compiler_version,
+      recipe: (recipe.recipe as Record<string, unknown>)?.lineage ?? null
+    },
+    photography: photographyProfile ? {
+      profileId: photographyProfile.id,
+      profileVersion: photographyProfile.version,
+      profileSlug: photographyProfile.slug,
+      capture: photographyProfile.capture,
+      finish: photographyProfile.finish,
+      exif: photographyProfile.exif,
+      simulatedCamera: true,
+      workflowId: activeComfyWorkflow?.id ?? photographyProfile.comfyWorkflowId
+    } : null,
+    bodyReviewOnly: /full[ -]?body|standing|head to toe/i.test(prompt) && !selectedLora
+  };
+  const loraIdentityPromptAppend = selectedLora
+    ? `IDENTITY LORA: ${String(selectedLora.trigger_token)}. Preserve this trained character identity exactly; vary only the approved scene, expression, pose, and wardrobe.`
+    : "";
   const request = {
-    prompt: requiresComfyIdentityReference ? `${prompt}\n\n${strictIdentityPromptAppend}` : prompt,
+    prompt: [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n"),
     negativePrompt: requiresComfyIdentityReference
       ? [negativePrompt, strictIdentityNegativeAppend].filter(Boolean).join(", ")
       : negativePrompt,
@@ -264,7 +496,9 @@ export async function generateImageFromPromptRecipe(
       ? `http://${publicApiHost}:${config.port}/api/characters/${recipe.character_id}/reference-images/${identityReferenceImage.id}/file`
       : undefined,
     referenceImageIds: referenceImages.map((image) => image.id),
-    referenceImages
+    referenceImages,
+    seed,
+    generationManifest
   };
   runService.appendRunEvent(run.id, "routing.classified", `Image generation routed as ${route.tier}.`, {
     tier: route.tier,
@@ -279,6 +513,25 @@ export async function generateImageFromPromptRecipe(
     comfyReferenceImageId: comfyReferenceImage?.id ?? null,
     referenceImageIds: request.referenceImageIds
   });
+  if (routingInput.loraModelId) {
+    runService.appendRunEvent(run.id, "identity.qa_override", "Registered LoRA selected for a fail-closed identity QA run.", {
+      identityPackId: identityPack?.id ?? null,
+      loraModelId: String(selectedLora?.id ?? ""),
+      workflowId: activeComfyWorkflow?.id ?? null,
+      workflowOverride: Boolean(workflowOverride)
+    });
+  }
+  if (!identityPack) {
+    runService.appendRunEvent(run.id, "review.required", "No active calibrated Identity Pack. Generation is running in shadow mode and cannot become publishable.", {
+      gate: "identity_pack",
+      enforcementMode,
+      legacyReferenceImageId: legacyOrigin?.id ?? null
+    });
+    if (enforcementMode === "enforced") {
+      runService.updateRunStatus(run.id, "needs_review");
+      return { run: currentRun(), error: "An active calibrated Identity Pack is required for character generation." };
+    }
+  }
   if (route.overrideApplied) {
     runService.appendRunEvent(run.id, "routing.override_applied", "Operator provider override applied.", {
       providerOverride: routingInput.providerOverride,
@@ -290,6 +543,12 @@ export async function generateImageFromPromptRecipe(
     runService.appendRunEvent(run.id, "review.required", "Image generation blocked for human routing review.", { gate: "provider_routing", tier: route.tier });
     runService.updateRunStatus(run.id, "needs_review");
     return { run: currentRun(), error: route.routeReason };
+  }
+  if (route.providers.includes("comfyui-cloud") && workflowIdentityMethod === "lora_flux2" && !selectedLora) {
+    const message = "The active FLUX.2 identity workflow requires an active character LoRA or an explicit QA LoRA override.";
+    runService.appendRunEvent(run.id, "routing.blocked", message, { gate: "character_lora", workflowId: activeComfyWorkflow?.id ?? null });
+    runService.updateRunStatus(run.id, "needs_review");
+    return { run: currentRun(), error: message };
   }
   if (requiresComfyIdentityReference && referenceImages.length === 0) {
     const message = "ComfyUI identity workflow requires an approved character reference image.";
@@ -305,7 +564,7 @@ export async function generateImageFromPromptRecipe(
   function providerForRoute(providerName: ProviderOverride): ImageGenerationProvider {
     if (settings.mockProviders || providerName === "mock") return getImageGenerationProvider(settings, db, config);
     if (providerName === "openai") return getOpenAIImageGenerationProvider(settings, db, config);
-    if (providerName === "comfyui-cloud") return getComfyImageGenerationProvider(settings, db, config, route.tier);
+    if (providerName === "comfyui-cloud") return getComfyImageGenerationProvider(settings, db, config, route.tier, activeComfyWorkflow);
     const nextSettings = { ...settings, defaultImageGenerationProvider: providerName };
     return getImageGenerationProvider(nextSettings, db, config);
   }
@@ -314,6 +573,17 @@ export async function generateImageFromPromptRecipe(
   for (let index = 0; index < route.providers.length; index += 1) {
     const routeProvider = route.providers[index];
     const provider = providerForRoute(routeProvider);
+    const identityCapabilityReady = hasLoraIdentity
+      ? provider.capabilities.supportsCharacterLoRA
+      : provider.capabilities.supportsIdentityReference;
+    if ((identityPack || enforcementMode === "enforced") && !identityCapabilityReady) {
+      const message = hasLoraIdentity
+        ? `${provider.name} cannot apply the selected character LoRA and is blocked for character production.`
+        : `${provider.name} cannot receive an identity reference and is blocked for character production.`;
+      runService.appendRunEvent(run.id, "routing.blocked", message, { provider: provider.name, gate: "identity_capability" });
+      runService.updateRunStatus(run.id, "needs_review");
+      return { run: currentRun(), error: message };
+    }
     const job = insertProviderJob(db, {
       runId: run.id,
       provider: provider.name,
@@ -333,28 +603,77 @@ export async function generateImageFromPromptRecipe(
     });
     try {
       const result = await provider.generateImage(request);
-      const stored = await materializeProviderAsset(config, result, prompt);
-      const asset = insertAsset(db, {
+      const storedOutputs = await materializeProviderAssets(config, result, prompt, photographyProfile, {
+        narrativeAt: typeof recipeLineage?.narrativeAt === "string" ? recipeLineage.narrativeAt : null,
         characterId: recipe.character_id,
-        runId: run.id,
-        promptRecipeId,
-        filePath: stored.relativePath,
-        kind: "generated_image",
-        status: "raw_generation",
-        provider: result.provider,
-        originalPrompt: prompt,
-        negativePrompt,
-        mimeType: stored.mimeType,
-        sizeBytes: stored.sizeBytes,
-        metadata: { providerResult: result, originalName: stored.originalName }
+        promptRecipeId
       });
-      const updatedJob = updateProviderJob(db, job.id, { status: result.status, response: result, externalId: result.assetId ?? asset.id });
+      storedOutputs.sort((left, right) => (left.role === "raw" ? -1 : right.role === "raw" ? 1 : 0));
+      const assets: AssetSummary[] = [];
+      let rawAsset: AssetSummary | undefined;
+      for (const stored of storedOutputs) {
+        const isFinished = stored.role === "finished";
+        const isPreservedRaw = stored.role === "raw" && storedOutputs.some((item) => item.role === "finished");
+        const created = insertAsset(db, {
+          id: stored.assetId,
+          characterId: recipe.character_id,
+          runId: run.id,
+          promptRecipeId,
+          filePath: stored.relativePath,
+          kind: isFinished ? "finished_image" : "generated_image",
+          status: isFinished ? "candidate" : isPreservedRaw ? "archived" : "raw_generation",
+          provider: result.provider,
+          originalPrompt: prompt,
+          negativePrompt,
+          mimeType: stored.mimeType,
+          sizeBytes: stored.sizeBytes,
+          identityPackId: identityPack?.id ?? null,
+          identityGateStatus: identityPack ? "not_evaluated" : "legacy_unverified",
+          parentAssetId: isFinished ? rawAsset?.id ?? null : null,
+          derivativeRole: stored.role,
+          photographyProfileId: photographyProfile?.id ?? null,
+          exif: stored.exif ?? {},
+          generationManifest: { ...generationManifest, output: { nodeId: stored.nodeId, role: stored.role, originalName: stored.originalName } },
+          metadata: {
+            providerResult: providerResultForAudit(result),
+            originalName: stored.originalName,
+            archival: stored.archival ?? null
+          }
+        });
+        if (stored.role === "raw" || (!rawAsset && stored.role !== "finished")) rawAsset = created;
+        assets.push(created);
+      }
+      const asset = assets.find((item) => item.derivative_role === "finished") ?? assets[0];
+      if (!asset) throw new Error(`${result.provider} did not produce a stored image asset.`);
+      const lifeScene = db.prepare("select experience_scene_id from prompt_recipes where id = ?").get(promptRecipeId) as { experience_scene_id?: string | null } | undefined;
+      if (lifeScene?.experience_scene_id) {
+        attachSceneAsset(db, lifeScene.experience_scene_id, asset.id, "candidate");
+        if (rawAsset && rawAsset.id !== asset.id) attachSceneAsset(db, lifeScene.experience_scene_id, rawAsset.id, "source");
+        runService.appendRunEvent(run.id, "automation.decision", "Generated asset linked to its Life Experience scene.", {
+          sceneId: lifeScene.experience_scene_id,
+          assetId: asset.id,
+          rawAssetId: rawAsset?.id ?? null,
+          photographyProfileId: photographyProfile?.id ?? null
+        });
+      }
+      const updatedJob = updateProviderJob(db, job.id, { status: result.status, response: providerResultForAudit(result), externalId: result.assetId ?? asset.id });
       runService.appendRunEvent(run.id, "provider.completed", `${provider.name} completed image generation.`, {
         providerJobId: updatedJob.id,
-        assetId: asset.id
+        assetId: asset.id,
+        assetIds: assets.map((item) => item.id)
       });
-      runService.appendRunEvent(run.id, "image.generated", "Generated image asset stored locally.", { assetId: asset.id, filePath: asset.file_path });
-      runService.attachRunArtifact(run.id, "generated_image", "Generated Image Asset", { assetId: asset.id, filePath: asset.file_path });
+      runService.appendRunEvent(run.id, "image.generated", "Raw capture and branded derivative stored locally.", {
+        assetId: asset.id,
+        assetIds: assets.map((item) => item.id),
+        filePath: asset.file_path,
+        photographyProfileId: photographyProfile?.id ?? null,
+        exifCameraSimulation: Boolean(photographyProfile)
+      });
+      runService.attachRunArtifact(run.id, "generated_image", "Generated Image Assets", {
+        primaryAssetId: asset.id,
+        assets: assets.map((item) => ({ id: item.id, role: item.derivative_role, filePath: item.file_path })),
+        photographyProfileId: photographyProfile?.id ?? null
+      });
       if (route.requiresReview) {
         runService.appendRunEvent(run.id, "review.required", "Generated image requires human review for routed content tier.", {
           tier: route.tier,
@@ -364,7 +683,7 @@ export async function generateImageFromPromptRecipe(
       } else {
         runService.completeRun(run.id, "Image generation completed.");
       }
-      return { run: currentRun(), asset, providerJob: updatedJob };
+      return { run: currentRun(), asset, assets, providerJob: updatedJob };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Image generation failed";
       const updatedJob = updateProviderJob(db, job.id, { status: "failed", response: { error: message } });
@@ -395,24 +714,76 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
   }
   const settings = getProviderSettings(db, config);
   const provider = getImageAnalysisProvider(settings, db, config);
+  const activeIdentityPack = asset.character_id ? getActiveIdentityPack(db, asset.character_id) : undefined;
+  const evaluatedPack = asset.identity_pack_id ? getIdentityPack(db, asset.identity_pack_id) : activeIdentityPack;
+  const facePrimary = evaluatedPack?.references?.find((reference) => reference.status === "approved" && reference.role === "face_primary" && reference.is_primary === 1)
+    ?? evaluatedPack?.references?.find((reference) => reference.status === "approved" && reference.role === "legacy_origin");
   const run = runService.createRun({ characterId: asset.character_id, type: "image_analysis", title: "Image Analysis" });
   runService.updateRunStatus(run.id, "running");
   runService.appendRunEvent(run.id, "provider.requested", `Requested image analysis from ${provider.name}.`, { provider: provider.name, assetId });
   const request = {
     assetId,
     imagePath: asset.file_path ? join(config.dataDir, asset.file_path) : undefined,
-    prompt: asset.original_prompt ?? undefined
+    prompt: asset.original_prompt ?? undefined,
+    referenceImages: facePrimary ? [{ path: join(config.dataDir, facePrimary.file_path), label: "active face primary" }] : []
   };
   const job = insertProviderJob(db, { runId: run.id, provider: provider.name, status: "submitted", request });
 
   try {
     const result = await provider.analyzeImage(request);
-    const normalized = normalizeAnalysisResult(result);
+    let objective: { identityScore: number; faceSimilarity: number | null; faceCount: number | null; gateStatus: string; evaluator?: unknown } | undefined;
+    if (evaluatedPack && facePrimary && asset.file_path) {
+      const evaluated = await evaluateIdentity(
+        config.identityEvaluatorUrl,
+        join(config.dataDir, facePrimary.file_path),
+        join(config.dataDir, asset.file_path)
+      );
+      const threshold = evaluatedPack.face_threshold;
+      const gateStatus = !evaluated.available || evaluated.similarity === null || threshold === null
+        ? "needs_human_review"
+        : evaluated.faceCount !== 1 || evaluated.similarity < threshold
+          ? "failed_face"
+          : "passed";
+      objective = {
+        identityScore: evaluated.similarity === null ? 0 : clampScore(Math.max(0, evaluated.similarity) * 100, 0),
+        faceSimilarity: evaluated.similarity,
+        faceCount: evaluated.faceCount,
+        gateStatus,
+        evaluator: { model: evaluated.model, models: evaluated.models, available: evaluated.available, error: evaluated.error ?? null }
+      };
+      runService.appendRunEvent(run.id, "image.analyzed", `Objective identity gate: ${gateStatus}.`, {
+        assetId,
+        faceSimilarity: evaluated.similarity,
+        faceCount: evaluated.faceCount,
+        threshold,
+        evaluatorAvailable: evaluated.available,
+        evaluatorModel: evaluated.model,
+        evaluatorError: evaluated.error ?? null
+      });
+    } else {
+      objective = {
+        identityScore: 0,
+        faceSimilarity: null,
+        faceCount: null,
+        gateStatus: asset.identity_gate_status === "legacy_unverified" ? "legacy_unverified" : "needs_human_review"
+      };
+    }
+    const normalized = normalizeAnalysisResult(result, objective);
+    if (normalized.identityGateStatus === "passed" && normalized.qualityScore < 75) {
+      normalized.identityGateStatus = "failed_quality";
+    }
     const analysis = insertAssetAnalysis(db, { assetId, ...normalized });
-    const updatedAsset = updateAssetStatus(db, assetId, asset.status === "raw_generation" ? "candidate" : asset.status);
+    updateAssetStatus(db, assetId, asset.status === "raw_generation" ? "candidate" : asset.status);
+    const updatedAsset = updateAssetIdentityGate(db, assetId, normalized.identityGateStatus);
     const updatedJob = updateProviderJob(db, job.id, { status: result.status, response: result });
     runService.appendRunEvent(run.id, "provider.completed", `${provider.name} completed image analysis.`, { providerJobId: updatedJob.id, assetId });
-    runService.appendRunEvent(run.id, "image.analyzed", "Image analysis stored for review.", { assetId, analysisId: analysis.id, identityScore: analysis.identity_score });
+    runService.appendRunEvent(run.id, "image.analyzed", "Image analysis stored for review.", {
+      assetId,
+      analysisId: analysis.id,
+      identityScore: analysis.identity_score,
+      identityGateStatus: analysis.identity_gate_status,
+      faceSimilarity: analysis.face_similarity
+    });
     runService.attachRunArtifact(run.id, "image_analysis", "Image Analysis", { assetId, analysis });
     runService.completeRun(run.id, "Image analysis completed.");
     return { run, asset: updatedAsset, analysis, providerJob: updatedJob };
@@ -428,6 +799,18 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
 export function reviewAsset(db: AppDatabase, runService: RunService, assetId: string, status: string, reason?: string) {
   if (!assetStates.has(status)) {
     throw new Error(`Unsupported asset status: ${status}`);
+  }
+  const enforcementMode = getSetting(db, "identityEnforcementMode") ?? "shadow";
+  if (enforcementMode === "enforced" && ["approved_reference", "approved_post_asset", "published"].includes(status)) {
+    const current = getAsset(db, assetId);
+    if (!current || current.identity_gate_status !== "passed") {
+      throw new Error("Asset must pass the active Identity Pack gate before approval or publishing.");
+    }
+    const manifest = current.generation_manifest as Record<string, unknown>;
+    if (manifest.bodyReviewOnly === true) {
+      updateAssetIdentityGate(db, assetId, "failed_body_review");
+      throw new Error("Full-body assets require an active accepted character LoRA before approval.");
+    }
   }
   const asset = updateAssetStatus(db, assetId, status, { reviewReason: reason ?? null, reviewedAt: new Date().toISOString() });
   if (asset.run_id) {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AppDatabase } from "./database";
 
 type DbRow = Record<string, unknown>;
@@ -52,6 +52,10 @@ export interface BodyEntry {
   id: string;
   character_id: string;
   body: string;
+  version: number;
+  status: string;
+  is_active: number;
+  approved_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -73,6 +77,15 @@ export interface ReferenceImage {
   mime_type: string;
   size_bytes: number;
   status: string;
+  identity_pack_id: string | null;
+  role: string;
+  view: string | null;
+  source_type: string;
+  parent_reference_id: string | null;
+  sha256: string | null;
+  width: number | null;
+  height: number | null;
+  is_primary: number;
   created_at: string;
   updated_at: string;
 }
@@ -134,6 +147,13 @@ export interface AssetSummary {
   negative_prompt: string | null;
   mime_type: string | null;
   size_bytes: number;
+  identity_pack_id: string | null;
+  identity_gate_status: string;
+  parent_asset_id: string | null;
+  derivative_role: string | null;
+  photography_profile_id: string | null;
+  exif: unknown;
+  generation_manifest: unknown;
   metadata: unknown;
   created_at: string;
   updated_at: string;
@@ -156,6 +176,9 @@ export interface AssetAnalysisSummary {
   suggested_prompt_fixes: string[];
   alt_text: string | null;
   recommended_action: string | null;
+  face_similarity: number | null;
+  face_count: number | null;
+  identity_gate_status: string;
   raw: unknown;
   created_at: string;
   updated_at: string;
@@ -173,6 +196,9 @@ export interface DraftSummary {
   title: string;
   body: string;
   summary: string | null;
+  voice_guide_id: string | null;
+  voice_exemplar_ids: string[];
+  voice_gate_status: string;
   created_at: string;
   updated_at: string;
   asset?: AssetSummary | null;
@@ -310,10 +336,20 @@ export interface ComfyWorkflowSummary {
   seed_input: string | null;
   reference_image_node: string | null;
   reference_image_input: string | null;
+  lora_model_node: string | null;
+  lora_model_input: string | null;
+  lora_strength_node: string | null;
+  lora_strength_input: string | null;
   output_node_ids: string[];
+  raw_output_node_ids: string[];
+  finished_output_node_ids: string[];
   default_for_tiers: string[];
   status: string;
   validation_error: string | null;
+  version: number;
+  workflow_sha256: string | null;
+  identity_method: string | null;
+  base_model_family: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -349,6 +385,7 @@ export interface ContentBrief {
   caption_angle: string | null;
   disclosure_flags: string | null;
   desired_outputs: string | null;
+  photography_profile_id: string | null;
   body: unknown;
   created_at: string;
   updated_at: string;
@@ -361,6 +398,10 @@ export interface PromptRecipe {
   content_brief_id: string | null;
   constitution_version_id: string | null;
   appearance_profile_id: string | null;
+  photography_profile_id: string | null;
+  experience_scene_id: string | null;
+  emotion_snapshot_id: string | null;
+  compiler_version: string | null;
   final_prompt: string | null;
   negative_prompt: string | null;
   recipe: unknown;
@@ -430,10 +471,20 @@ function parseComfyWorkflow(row: DbRow): ComfyWorkflowSummary {
     seed_input: row.seed_input ? String(row.seed_input) : null,
     reference_image_node: row.reference_image_node ? String(row.reference_image_node) : null,
     reference_image_input: row.reference_image_input ? String(row.reference_image_input) : null,
+    lora_model_node: row.lora_model_node ? String(row.lora_model_node) : null,
+    lora_model_input: row.lora_model_input ? String(row.lora_model_input) : null,
+    lora_strength_node: row.lora_strength_node ? String(row.lora_strength_node) : null,
+    lora_strength_input: row.lora_strength_input ? String(row.lora_strength_input) : null,
     output_node_ids: parseJsonArray(row.output_node_ids_json),
+    raw_output_node_ids: parseJsonArray(row.raw_output_node_ids_json),
+    finished_output_node_ids: parseJsonArray(row.finished_output_node_ids_json),
     default_for_tiers: parseJsonArray(row.default_for_tiers_json),
     status: String(row.status),
     validation_error: row.validation_error ? String(row.validation_error) : null,
+    version: Number(row.version ?? 1),
+    workflow_sha256: row.workflow_sha256 ? String(row.workflow_sha256) : null,
+    identity_method: row.identity_method ? String(row.identity_method) : null,
+    base_model_family: row.base_model_family ? String(row.base_model_family) : null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at)
   };
@@ -459,6 +510,13 @@ function parseAsset(row: DbRow): AssetSummary {
     negative_prompt: row.negative_prompt ? String(row.negative_prompt) : null,
     mime_type: row.mime_type ? String(row.mime_type) : null,
     size_bytes: Number(row.size_bytes ?? 0),
+    identity_pack_id: row.identity_pack_id ? String(row.identity_pack_id) : null,
+    identity_gate_status: String(row.identity_gate_status ?? "not_evaluated"),
+    parent_asset_id: row.parent_asset_id ? String(row.parent_asset_id) : null,
+    derivative_role: row.derivative_role ? String(row.derivative_role) : null,
+    photography_profile_id: row.photography_profile_id ? String(row.photography_profile_id) : null,
+    exif: JSON.parse(String(row.exif_json ?? "{}")),
+    generation_manifest: JSON.parse(String(row.generation_manifest_json ?? "{}")),
     metadata: JSON.parse(String(row.metadata_json ?? "{}")),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at)
@@ -482,6 +540,9 @@ function parseAssetAnalysis(row: DbRow): AssetAnalysisSummary {
     suggested_prompt_fixes: parseJsonArray(row.suggested_prompt_fixes),
     alt_text: row.alt_text ? String(row.alt_text) : null,
     recommended_action: row.recommended_action ? String(row.recommended_action) : null,
+    face_similarity: row.face_similarity === null || row.face_similarity === undefined ? null : Number(row.face_similarity),
+    face_count: row.face_count === null || row.face_count === undefined ? null : Number(row.face_count),
+    identity_gate_status: String(row.identity_gate_status ?? "not_evaluated"),
     raw: JSON.parse(String(row.raw_json ?? "{}")),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at)
@@ -501,6 +562,9 @@ function parseDraft(row: DbRow): DraftSummary {
     title: String(row.title),
     body: String(row.body),
     summary: row.summary ? String(row.summary) : null,
+    voice_guide_id: row.voice_guide_id ? String(row.voice_guide_id) : null,
+    voice_exemplar_ids: parseJsonArray(row.voice_exemplar_ids_json),
+    voice_gate_status: String(row.voice_gate_status ?? "needs_human_review"),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at)
   };
@@ -625,6 +689,7 @@ function parseContentBrief(row: DbRow): ContentBrief {
     caption_angle: row.caption_angle ? String(row.caption_angle) : null,
     disclosure_flags: row.disclosure_flags ? String(row.disclosure_flags) : null,
     desired_outputs: row.desired_outputs ? String(row.desired_outputs) : null,
+    photography_profile_id: row.photography_profile_id ? String(row.photography_profile_id) : null,
     body: JSON.parse(String(row.body_json ?? "{}")),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at)
@@ -639,6 +704,10 @@ function parsePromptRecipe(row: DbRow): PromptRecipe {
     content_brief_id: row.content_brief_id ? String(row.content_brief_id) : null,
     constitution_version_id: row.constitution_version_id ? String(row.constitution_version_id) : null,
     appearance_profile_id: row.appearance_profile_id ? String(row.appearance_profile_id) : null,
+    photography_profile_id: row.photography_profile_id ? String(row.photography_profile_id) : null,
+    experience_scene_id: row.experience_scene_id ? String(row.experience_scene_id) : null,
+    emotion_snapshot_id: row.emotion_snapshot_id ? String(row.emotion_snapshot_id) : null,
+    compiler_version: row.compiler_version ? String(row.compiler_version) : null,
     final_prompt: row.final_prompt ? String(row.final_prompt) : null,
     negative_prompt: row.negative_prompt ? String(row.negative_prompt) : null,
     recipe: JSON.parse(String(row.recipe_json ?? "{}")),
@@ -823,6 +892,7 @@ export function listMemoryEntries(db: AppDatabase, characterId: string): MemoryE
 export function insertMemoryEntry(
   db: AppDatabase,
   input: {
+    id?: string;
     characterId: string;
     body: string;
     source?: string | null;
@@ -855,7 +925,7 @@ export function insertMemoryEntry(
 
 export function listBodyEntries(db: AppDatabase, table: "character_appearance_profiles" | "character_voice_guides", characterId: string): BodyEntry[] {
   return db
-    .prepare(`select id, character_id, body, created_at, updated_at from ${table} where character_id = ? order by created_at desc`)
+    .prepare(`select id, character_id, body, version, status, is_active, approved_at, created_at, updated_at from ${table} where character_id = ? order by version desc, created_at desc`)
     .all(characterId) as unknown as BodyEntry[];
 }
 
@@ -866,14 +936,31 @@ export function insertBodyEntry(
 ): BodyEntry {
   const timestamp = now();
   const entryId = id(table === "character_appearance_profiles" ? "appearance" : "voice");
-  db.prepare(`insert into ${table} (id, character_id, body, created_at, updated_at) values (?, ?, ?, ?, ?)`).run(
+  const nextVersion = Number((db.prepare(`select coalesce(max(version), 0) + 1 as version from ${table} where character_id = ?`).get(input.characterId) as { version: number }).version);
+  db.prepare(`insert into ${table} (id, character_id, body, version, status, is_active, created_at, updated_at) values (?, ?, ?, ?, 'draft', 0, ?, ?)`).run(
     entryId,
     input.characterId,
     input.body,
+    nextVersion,
     timestamp,
     timestamp
   );
   return listBodyEntries(db, table, input.characterId).find((item) => item.id === entryId)!;
+}
+
+export function activateBodyEntry(
+  db: AppDatabase,
+  table: "character_appearance_profiles" | "character_voice_guides",
+  characterId: string,
+  entryId: string
+) {
+  const timestamp = now();
+  const found = db.prepare(`select id from ${table} where id = ? and character_id = ?`).get(entryId, characterId);
+  if (!found) throw new Error("Identity Bible version not found");
+  db.prepare(`update ${table} set is_active = 0, updated_at = ? where character_id = ?`).run(timestamp, characterId);
+  db.prepare(`update ${table} set is_active = 1, status = 'approved', approved_at = ?, updated_at = ? where id = ? and character_id = ?`)
+    .run(timestamp, timestamp, entryId, characterId);
+  return listBodyEntries(db, table, characterId);
 }
 
 export function listPlatformPersonas(db: AppDatabase, characterId: string): PlatformPersona[] {
@@ -908,7 +995,8 @@ export function upsertPlatformPersona(
 export function listReferenceImages(db: AppDatabase, characterId: string): ReferenceImage[] {
   return db
     .prepare(
-      `select id, character_id, file_path, original_name, mime_type, size_bytes, status, created_at, updated_at
+      `select id, character_id, file_path, original_name, mime_type, size_bytes, status, identity_pack_id,
+       role, view, source_type, parent_reference_id, sha256, width, height, is_primary, created_at, updated_at
        from reference_images where character_id = ? order by created_at desc`
     )
     .all(characterId) as unknown as ReferenceImage[];
@@ -916,14 +1004,19 @@ export function listReferenceImages(db: AppDatabase, characterId: string): Refer
 
 export function insertReferenceImage(
   db: AppDatabase,
-  input: { characterId: string; filePath: string; originalName: string; mimeType: string; sizeBytes: number; status?: string }
+  input: {
+    characterId: string; filePath: string; originalName: string; mimeType: string; sizeBytes: number; status?: string;
+    identityPackId?: string | null; role?: string; view?: string | null; sourceType?: string;
+    parentReferenceId?: string | null; sha256?: string | null; width?: number | null; height?: number | null; isPrimary?: number;
+  }
 ): ReferenceImage {
   const timestamp = now();
   const imageId = id("ref");
   db.prepare(
     `insert into reference_images
-      (id, character_id, file_path, original_name, mime_type, size_bytes, status, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (id, character_id, file_path, original_name, mime_type, size_bytes, status, identity_pack_id,
+       role, view, source_type, parent_reference_id, sha256, width, height, is_primary, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     imageId,
     input.characterId,
@@ -932,6 +1025,15 @@ export function insertReferenceImage(
     input.mimeType,
     input.sizeBytes,
     input.status ?? "experimental",
+    input.identityPackId ?? null,
+    input.role ?? "style_only",
+    input.view ?? null,
+    input.sourceType ?? "uploaded",
+    input.parentReferenceId ?? null,
+    input.sha256 ?? null,
+    input.width ?? null,
+    input.height ?? null,
+    input.isPrimary ?? 0,
     timestamp,
     timestamp
   );
@@ -1178,6 +1280,7 @@ export function listProviderJobsForRun(db: AppDatabase, runId: string): Provider
 export function insertAsset(
   db: AppDatabase,
   input: {
+    id?: string;
     characterId?: string | null;
     runId?: string | null;
     promptRecipeId?: string | null;
@@ -1189,16 +1292,24 @@ export function insertAsset(
     negativePrompt?: string | null;
     mimeType?: string | null;
     sizeBytes?: number;
+    identityPackId?: string | null;
+    identityGateStatus?: string;
+    parentAssetId?: string | null;
+    derivativeRole?: string | null;
+    photographyProfileId?: string | null;
+    exif?: unknown;
+    generationManifest?: unknown;
     metadata?: unknown;
   }
 ): AssetSummary {
   const timestamp = now();
-  const assetId = id("asset");
+  const assetId = input.id ?? id("asset");
   db.prepare(
     `insert into assets
       (id, character_id, run_id, prompt_recipe_id, file_path, kind, status, provider, original_prompt,
-       negative_prompt, mime_type, size_bytes, metadata_json, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       negative_prompt, mime_type, size_bytes, identity_pack_id, identity_gate_status, parent_asset_id, derivative_role,
+       photography_profile_id, exif_json, generation_manifest_json, metadata_json, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     assetId,
     input.characterId ?? null,
@@ -1212,6 +1323,13 @@ export function insertAsset(
     input.negativePrompt ?? null,
     input.mimeType ?? null,
     input.sizeBytes ?? 0,
+    input.identityPackId ?? null,
+    input.identityGateStatus ?? "not_evaluated",
+    input.parentAssetId ?? null,
+    input.derivativeRole ?? null,
+    input.photographyProfileId ?? null,
+    JSON.stringify(input.exif ?? {}),
+    JSON.stringify(input.generationManifest ?? {}),
     JSON.stringify(input.metadata ?? {}),
     timestamp,
     timestamp
@@ -1223,7 +1341,9 @@ export function getAsset(db: AppDatabase, assetId: string): AssetSummary | undef
   const row = db
     .prepare(
       `select id, character_id, run_id, prompt_recipe_id, file_path, kind, status, provider, original_prompt,
-       negative_prompt, mime_type, size_bytes, metadata_json, created_at, updated_at from assets where id = ?`
+       negative_prompt, mime_type, size_bytes, identity_pack_id, identity_gate_status, parent_asset_id, derivative_role,
+       photography_profile_id, exif_json, generation_manifest_json,
+       metadata_json, created_at, updated_at from assets where id = ?`
     )
     .get(assetId) as DbRow | undefined;
   if (!row) return undefined;
@@ -1251,7 +1371,9 @@ export function listAssets(
     params.push(filters.status);
   }
   const sql = `select id, character_id, run_id, prompt_recipe_id, file_path, kind, status, provider, original_prompt,
-       negative_prompt, mime_type, size_bytes, metadata_json, created_at, updated_at from assets
+       negative_prompt, mime_type, size_bytes, identity_pack_id, identity_gate_status, parent_asset_id, derivative_role,
+       photography_profile_id, exif_json, generation_manifest_json,
+       metadata_json, created_at, updated_at from assets
        ${clauses.length ? `where ${clauses.join(" and ")}` : ""} order by created_at desc`;
   return db
     .prepare(sql)
@@ -1274,6 +1396,14 @@ export function updateAssetStatus(db: AppDatabase, assetId: string, status: stri
   return getAsset(db, assetId)!;
 }
 
+export function updateAssetIdentityGate(db: AppDatabase, assetId: string, gateStatus: string, generationManifest?: unknown) {
+  const current = getAsset(db, assetId);
+  if (!current) throw new Error(`Asset not found: ${assetId}`);
+  db.prepare("update assets set identity_gate_status = ?, generation_manifest_json = ?, updated_at = ? where id = ?")
+    .run(gateStatus, JSON.stringify(generationManifest ?? current.generation_manifest ?? {}), now(), assetId);
+  return getAsset(db, assetId)!;
+}
+
 export function insertAssetAnalysis(
   db: AppDatabase,
   input: {
@@ -1281,6 +1411,9 @@ export function insertAssetAnalysis(
     provider: string;
     score?: number | null;
     summary?: string | null;
+    voiceGuideId?: string | null;
+    voiceExemplarIds?: string[];
+    voiceGateStatus?: string;
     identityMatch: string;
     identityScore: number;
     qualityScore: number;
@@ -1291,6 +1424,9 @@ export function insertAssetAnalysis(
     suggestedPromptFixes: string[];
     altText?: string | null;
     recommendedAction?: string | null;
+    faceSimilarity?: number | null;
+    faceCount?: number | null;
+    identityGateStatus?: string;
     raw: unknown;
   }
 ): AssetAnalysisSummary {
@@ -1300,8 +1436,8 @@ export function insertAssetAnalysis(
     `insert into asset_analysis
       (id, asset_id, provider, score, summary, identity_match, identity_score, quality_score, story_fit_score,
        platform_fit, quality_issues, identity_notes, suggested_prompt_fixes, alt_text, recommended_action,
-       raw_json, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       face_similarity, face_count, identity_gate_status, raw_json, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     analysisId,
     input.assetId,
@@ -1318,6 +1454,9 @@ export function insertAssetAnalysis(
     JSON.stringify(input.suggestedPromptFixes),
     input.altText ?? null,
     input.recommendedAction ?? null,
+    input.faceSimilarity ?? null,
+    input.faceCount ?? null,
+    input.identityGateStatus ?? "not_evaluated",
     JSON.stringify(input.raw ?? {}),
     timestamp,
     timestamp
@@ -1330,7 +1469,7 @@ export function getAssetAnalysis(db: AppDatabase, analysisId: string): AssetAnal
     .prepare(
       `select id, asset_id, provider, score, summary, identity_match, identity_score, quality_score, story_fit_score,
        platform_fit, quality_issues, identity_notes, suggested_prompt_fixes, alt_text, recommended_action,
-       raw_json, created_at, updated_at from asset_analysis where id = ?`
+       face_similarity, face_count, identity_gate_status, raw_json, created_at, updated_at from asset_analysis where id = ?`
     )
     .get(analysisId) as DbRow | undefined;
   return row ? parseAssetAnalysis(row) : undefined;
@@ -1341,7 +1480,7 @@ export function getLatestAssetAnalysis(db: AppDatabase, assetId: string): AssetA
     .prepare(
       `select id, asset_id, provider, score, summary, identity_match, identity_score, quality_score, story_fit_score,
        platform_fit, quality_issues, identity_notes, suggested_prompt_fixes, alt_text, recommended_action,
-       raw_json, created_at, updated_at from asset_analysis where asset_id = ? order by created_at desc limit 1`
+       face_similarity, face_count, identity_gate_status, raw_json, created_at, updated_at from asset_analysis where asset_id = ? order by created_at desc limit 1`
     )
     .get(assetId) as DbRow | undefined;
   return row ? parseAssetAnalysis(row) : undefined;
@@ -1352,7 +1491,7 @@ export function listAssetAnalyses(db: AppDatabase, assetId: string): AssetAnalys
     .prepare(
       `select id, asset_id, provider, score, summary, identity_match, identity_score, quality_score, story_fit_score,
        platform_fit, quality_issues, identity_notes, suggested_prompt_fixes, alt_text, recommended_action,
-       raw_json, created_at, updated_at from asset_analysis where asset_id = ? order by created_at desc`
+       face_similarity, face_count, identity_gate_status, raw_json, created_at, updated_at from asset_analysis where asset_id = ? order by created_at desc`
     )
     .all(assetId)
     .map((row) => parseAssetAnalysis(row as DbRow));
@@ -1371,6 +1510,9 @@ export function insertDraft(
     title: string;
     body: string;
     summary?: string | null;
+    voiceGuideId?: string | null;
+    voiceExemplarIds?: string[];
+    voiceGateStatus?: string;
   }
 ): DraftSummary {
   const timestamp = now();
@@ -1378,8 +1520,8 @@ export function insertDraft(
   db.prepare(
     `insert into drafts
       (id, character_id, run_id, content_brief_id, prompt_recipe_id, asset_id, created_from_run_id,
-       status, title, body, summary, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       status, title, body, summary, voice_guide_id, voice_exemplar_ids_json, voice_gate_status, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     draftId,
     input.characterId,
@@ -1392,6 +1534,9 @@ export function insertDraft(
     input.title,
     input.body,
     input.summary ?? null,
+    input.voiceGuideId ?? null,
+    JSON.stringify(input.voiceExemplarIds ?? []),
+    input.voiceGateStatus ?? "needs_human_review",
     timestamp,
     timestamp
   );
@@ -1401,7 +1546,7 @@ export function insertDraft(
 export function getDraft(db: AppDatabase, draftId: string): DraftSummary | undefined {
   const row = db.prepare(
     `select id, character_id, run_id, content_brief_id, prompt_recipe_id, asset_id, created_from_run_id,
-     status, title, body, summary, created_at, updated_at from drafts where id = ?`
+     status, title, body, summary, voice_guide_id, voice_exemplar_ids_json, voice_gate_status, created_at, updated_at from drafts where id = ?`
   ).get(draftId) as DbRow | undefined;
   if (!row) return undefined;
   const draft = parseDraft(row);
@@ -1424,7 +1569,7 @@ export function listDrafts(db: AppDatabase, filters: { status?: string; characte
     params.push(filters.characterId);
   }
   const sql = `select id, character_id, run_id, content_brief_id, prompt_recipe_id, asset_id, created_from_run_id,
-     status, title, body, summary, created_at, updated_at from drafts
+     status, title, body, summary, voice_guide_id, voice_exemplar_ids_json, voice_gate_status, created_at, updated_at from drafts
      ${clauses.length ? `where ${clauses.join(" and ")}` : ""} order by created_at desc`;
   return db.prepare(sql).all(...params).map((row) => getDraft(db, String((row as DbRow).id))!);
 }
@@ -1712,7 +1857,9 @@ export function listComfyWorkflows(db: AppDatabase): ComfyWorkflowSummary[] {
   return db
     .prepare(
       `select id, name, workflow_json, positive_prompt_node, positive_prompt_input, negative_prompt_node, negative_prompt_input,
-        seed_node, seed_input, reference_image_node, reference_image_input, output_node_ids_json, default_for_tiers_json, status, validation_error, created_at, updated_at
+        seed_node, seed_input, reference_image_node, reference_image_input, lora_model_node, lora_model_input, lora_strength_node, lora_strength_input,
+        output_node_ids_json, raw_output_node_ids_json, finished_output_node_ids_json, default_for_tiers_json, status, validation_error,
+        version, workflow_sha256, identity_method, base_model_family, created_at, updated_at
        from comfy_workflows order by updated_at desc`
     )
     .all()
@@ -1723,7 +1870,9 @@ export function getComfyWorkflow(db: AppDatabase, workflowId: string): ComfyWork
   const row = db
     .prepare(
       `select id, name, workflow_json, positive_prompt_node, positive_prompt_input, negative_prompt_node, negative_prompt_input,
-        seed_node, seed_input, reference_image_node, reference_image_input, output_node_ids_json, default_for_tiers_json, status, validation_error, created_at, updated_at
+        seed_node, seed_input, reference_image_node, reference_image_input, lora_model_node, lora_model_input, lora_strength_node, lora_strength_input,
+        output_node_ids_json, raw_output_node_ids_json, finished_output_node_ids_json, default_for_tiers_json, status, validation_error,
+        version, workflow_sha256, identity_method, base_model_family, created_at, updated_at
        from comfy_workflows where id = ?`
     )
     .get(workflowId) as DbRow | undefined;
@@ -1748,19 +1897,36 @@ export function upsertComfyWorkflow(
     seedInput?: string | null;
     referenceImageNode?: string | null;
     referenceImageInput?: string | null;
+    loraModelNode?: string | null;
+    loraModelInput?: string | null;
+    loraStrengthNode?: string | null;
+    loraStrengthInput?: string | null;
     outputNodeIds?: string[];
+    rawOutputNodeIds?: string[];
+    finishedOutputNodeIds?: string[];
     defaultForTiers?: string[];
     status?: string;
     validationError?: string | null;
+    identityMethod?: string | null;
+    baseModelFamily?: string | null;
   }
 ): ComfyWorkflowSummary {
   const timestamp = now();
   const workflowId = input.id ?? id("comfy_workflow");
+  const workflowJson = JSON.stringify(input.workflow ?? {});
+  const workflowSha256 = createHash("sha256").update(workflowJson).digest("hex");
+  const normalizedWorkflow = workflowJson.toLowerCase();
+  const hasFlux2 = normalizedWorkflow.includes("flux2") || normalizedWorkflow.includes("flux.2") || normalizedWorkflow.includes("flux-2");
+  const hasLoraLoader = normalizedWorkflow.includes("loraloader");
+  const identityMethod = input.identityMethod ?? (hasFlux2 && hasLoraLoader ? "lora_flux2" : normalizedWorkflow.includes("pulid") ? "pulid_flux" : normalizedWorkflow.includes("instantid") ? "instantid" : normalizedWorkflow.includes("ipadapterfaceid") ? "ipadapter_faceid" : null);
+  const baseModelFamily = input.baseModelFamily ?? (hasFlux2 ? "flux2" : normalizedWorkflow.includes("flux") ? "flux" : normalizedWorkflow.includes("sdxl") ? "sdxl" : null);
   db.prepare(
     `insert into comfy_workflows
       (id, name, workflow_json, positive_prompt_node, positive_prompt_input, negative_prompt_node, negative_prompt_input,
-       seed_node, seed_input, reference_image_node, reference_image_input, output_node_ids_json, default_for_tiers_json, status, validation_error, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       seed_node, seed_input, reference_image_node, reference_image_input, lora_model_node, lora_model_input, lora_strength_node, lora_strength_input,
+       output_node_ids_json, raw_output_node_ids_json, finished_output_node_ids_json, default_for_tiers_json, status, validation_error,
+       version, workflow_sha256, identity_method, base_model_family, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
       on conflict(id) do update set
         name = excluded.name,
         workflow_json = excluded.workflow_json,
@@ -1772,15 +1938,25 @@ export function upsertComfyWorkflow(
         seed_input = excluded.seed_input,
         reference_image_node = excluded.reference_image_node,
         reference_image_input = excluded.reference_image_input,
+        lora_model_node = excluded.lora_model_node,
+        lora_model_input = excluded.lora_model_input,
+        lora_strength_node = excluded.lora_strength_node,
+        lora_strength_input = excluded.lora_strength_input,
         output_node_ids_json = excluded.output_node_ids_json,
+        raw_output_node_ids_json = excluded.raw_output_node_ids_json,
+        finished_output_node_ids_json = excluded.finished_output_node_ids_json,
         default_for_tiers_json = excluded.default_for_tiers_json,
         status = excluded.status,
         validation_error = excluded.validation_error,
+        version = comfy_workflows.version + 1,
+        workflow_sha256 = excluded.workflow_sha256,
+        identity_method = excluded.identity_method,
+        base_model_family = excluded.base_model_family,
         updated_at = excluded.updated_at`
   ).run(
     workflowId,
     input.name,
-    JSON.stringify(input.workflow ?? {}),
+    workflowJson,
     input.positivePromptNode ?? null,
     input.positivePromptInput ?? null,
     input.negativePromptNode ?? null,
@@ -1789,10 +1965,19 @@ export function upsertComfyWorkflow(
     input.seedInput ?? null,
     input.referenceImageNode ?? null,
     input.referenceImageInput ?? null,
+    input.loraModelNode ?? null,
+    input.loraModelInput ?? null,
+    input.loraStrengthNode ?? null,
+    input.loraStrengthInput ?? null,
     JSON.stringify(input.outputNodeIds ?? []),
+    JSON.stringify(input.rawOutputNodeIds ?? []),
+    JSON.stringify(input.finishedOutputNodeIds ?? []),
     JSON.stringify(input.defaultForTiers ?? []),
     input.status ?? "draft",
     input.validationError ?? null,
+    workflowSha256,
+    identityMethod,
+    baseModelFamily,
     timestamp,
     timestamp
   );
@@ -1894,6 +2079,7 @@ export function insertContentBrief(
     captionAngle: string;
     disclosureFlags: string;
     desiredOutputs: string;
+    photographyProfileId?: string | null;
     body?: unknown;
   }
 ): ContentBrief {
@@ -1902,8 +2088,8 @@ export function insertContentBrief(
   db.prepare(
     `insert into content_briefs
       (id, character_id, run_id, activity_candidate_id, campaign_id, goal, platform_targets, content_pillar,
-       visual_direction, caption_angle, disclosure_flags, desired_outputs, body_json, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       visual_direction, caption_angle, disclosure_flags, desired_outputs, photography_profile_id, body_json, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     briefId,
     input.characterId,
@@ -1917,6 +2103,7 @@ export function insertContentBrief(
     input.captionAngle,
     input.disclosureFlags,
     input.desiredOutputs,
+    input.photographyProfileId ?? null,
     JSON.stringify(input.body ?? {}),
     timestamp,
     timestamp
@@ -1928,7 +2115,7 @@ export function getContentBrief(db: AppDatabase, briefId: string): ContentBrief 
   const row = db
     .prepare(
       `select id, character_id, run_id, activity_candidate_id, campaign_id, goal, platform_targets, content_pillar,
-       visual_direction, caption_angle, disclosure_flags, desired_outputs, body_json, created_at, updated_at
+       visual_direction, caption_angle, disclosure_flags, desired_outputs, photography_profile_id, body_json, created_at, updated_at
        from content_briefs where id = ?`
     )
     .get(briefId) as DbRow | undefined;
@@ -1938,7 +2125,7 @@ export function getContentBrief(db: AppDatabase, briefId: string): ContentBrief 
 export function listContentBriefs(db: AppDatabase, characterId?: string): ContentBrief[] {
   const sql =
     `select id, character_id, run_id, activity_candidate_id, campaign_id, goal, platform_targets, content_pillar,
-     visual_direction, caption_angle, disclosure_flags, desired_outputs, body_json, created_at, updated_at
+     visual_direction, caption_angle, disclosure_flags, desired_outputs, photography_profile_id, body_json, created_at, updated_at
      from content_briefs ${characterId ? "where character_id = ?" : ""} order by created_at desc`;
   return (characterId ? db.prepare(sql).all(characterId) : db.prepare(sql).all()).map((row) => parseContentBrief(row as DbRow));
 }
@@ -1951,6 +2138,8 @@ export function insertPromptRecipe(
     contentBriefId?: string | null;
     constitutionVersionId?: string | null;
     appearanceProfileId?: string | null;
+    photographyProfileId?: string | null;
+    compilerVersion?: string | null;
     finalPrompt: string;
     negativePrompt: string;
     recipe: unknown;
@@ -1960,9 +2149,9 @@ export function insertPromptRecipe(
   const recipeId = id("prompt_recipe");
   db.prepare(
     `insert into prompt_recipes
-      (id, character_id, run_id, content_brief_id, constitution_version_id, appearance_profile_id,
-       final_prompt, negative_prompt, recipe_json, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (id, character_id, run_id, content_brief_id, constitution_version_id, appearance_profile_id, photography_profile_id,
+       compiler_version, final_prompt, negative_prompt, recipe_json, created_at, updated_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     recipeId,
     input.characterId,
@@ -1970,6 +2159,8 @@ export function insertPromptRecipe(
     input.contentBriefId ?? null,
     input.constitutionVersionId ?? null,
     input.appearanceProfileId ?? null,
+    input.photographyProfileId ?? null,
+    input.compilerVersion ?? null,
     input.finalPrompt,
     input.negativePrompt,
     JSON.stringify(input.recipe),
@@ -1982,7 +2173,8 @@ export function insertPromptRecipe(
 export function getPromptRecipe(db: AppDatabase, recipeId: string): PromptRecipe | undefined {
   const row = db
     .prepare(
-      `select id, character_id, run_id, content_brief_id, constitution_version_id, appearance_profile_id,
+      `select id, character_id, run_id, content_brief_id, constitution_version_id, appearance_profile_id, photography_profile_id,
+       experience_scene_id, emotion_snapshot_id, compiler_version,
        final_prompt, negative_prompt, recipe_json, created_at, updated_at from prompt_recipes where id = ?`
     )
     .get(recipeId) as DbRow | undefined;
@@ -1991,7 +2183,8 @@ export function getPromptRecipe(db: AppDatabase, recipeId: string): PromptRecipe
 
 export function listPromptRecipes(db: AppDatabase, characterId?: string): PromptRecipe[] {
   const sql =
-    `select id, character_id, run_id, content_brief_id, constitution_version_id, appearance_profile_id,
+    `select id, character_id, run_id, content_brief_id, constitution_version_id, appearance_profile_id, photography_profile_id,
+     experience_scene_id, emotion_snapshot_id, compiler_version,
      final_prompt, negative_prompt, recipe_json, created_at, updated_at from prompt_recipes
      ${characterId ? "where character_id = ?" : ""} order by created_at desc`;
   return (characterId ? db.prepare(sql).all(characterId) : db.prepare(sql).all()).map((row) => parsePromptRecipe(row as DbRow));

@@ -9,6 +9,7 @@ import {
   updateActivityCandidateStatus
 } from "../db/repositories";
 import { RunService } from "../runs/runService";
+import { getDefaultPhotographyProfile, getPhotographyProfile } from "../photography/profiles";
 
 const activityTemplates = [
   ["Morning studio reset", "Preparing the studio before a shoot", "studio loft", "workday", "soft window light"],
@@ -87,11 +88,16 @@ export function createContentBriefFromInput(
     captionAngle?: string;
     disclosureFlags?: string;
     desiredOutputs?: string;
+    photographyProfileId?: string | null;
   }
 ) {
   const character = getCharacterDetail(db, input.characterId);
   if (!character) throw new Error(`Character not found: ${input.characterId}`);
   const candidate = input.activityCandidateId ? getActivityCandidate(db, input.activityCandidateId) : undefined;
+  const photographyProfile = input.photographyProfileId
+    ? getPhotographyProfile(db, input.photographyProfileId)
+    : getDefaultPhotographyProfile(db);
+  if (!photographyProfile) throw new Error("An active Photography Profile is required before creating a content brief.");
   const run = runService.createRun({ characterId: input.characterId, type: "prompt_generation", title: `${character.name} Content Brief` });
   runService.updateRunStatus(run.id, "running");
   const brief = insertContentBrief(db, {
@@ -105,7 +111,8 @@ export function createContentBriefFromInput(
     captionAngle: input.captionAngle || `A concise process-aware caption for ${candidate?.title ?? character.name}.`,
     disclosureFlags: input.disclosureFlags ?? "synthetic media disclosure",
     desiredOutputs: input.desiredOutputs ?? "1 image prompt, 3 caption variants",
-    body: { source: "prompt_studio", candidate }
+    photographyProfileId: photographyProfile.id,
+    body: { source: "prompt_studio", candidate, photographyProfileId: photographyProfile.id }
   });
   runService.appendRunEvent(run.id, "brief.created", `Content brief created for ${character.name}.`, { briefId: brief.id });
   runService.completeRun(run.id, "Content brief generation completed.");
@@ -115,13 +122,19 @@ export function createContentBriefFromInput(
 export function composePromptRecipe(
   db: AppDatabase,
   runService: RunService,
-  input: { characterId: string; contentBriefId?: string | null; platform: string; scene: string; generationSettings?: unknown }
+  input: { characterId: string; contentBriefId?: string | null; platform: string; scene: string; photographyProfileId?: string | null; generationSettings?: unknown }
 ) {
   const character = getCharacterDetail(db, input.characterId);
   if (!character) throw new Error(`Character not found: ${input.characterId}`);
   const constitution = character.constitutions.find((item) => item.is_active === 1) ?? character.constitutions[0];
-  const appearance = character.appearanceProfiles[0];
+  const appearance = character.appearanceProfiles.find((item) => item.is_active === 1 && item.status === "approved") ?? character.appearanceProfiles[0];
   const brief = input.contentBriefId ? getContentBrief(db, input.contentBriefId) : undefined;
+  const photographyProfile = input.photographyProfileId
+    ? getPhotographyProfile(db, input.photographyProfileId)
+    : brief?.photography_profile_id
+      ? getPhotographyProfile(db, brief.photography_profile_id)
+      : getDefaultPhotographyProfile(db);
+  if (!photographyProfile) throw new Error("An active Photography Profile is required before composing a prompt recipe.");
   const platformPersona = character.platformPersonas.find((persona) => persona.platform.toLowerCase() === input.platform.toLowerCase());
   const scene = [brief?.visual_direction, brief?.caption_angle, brief?.desired_outputs].filter(Boolean).join("\n") || input.scene;
   const blocks = {
@@ -131,13 +144,15 @@ export function composePromptRecipe(
     scene,
     platform: platformPersona?.body ?? `${input.platform} platform persona.`,
     campaign: brief?.goal ?? "No campaign goal.",
-    negativePrompt: "identity drift, inconsistent face, undisclosed real-world claims, low-quality hands, extra limbs"
+    photographyDirection: `${photographyProfile.positivePrompt}. Focus behavior: ${photographyProfile.capture.focusBehavior}. Lighting: ${photographyProfile.capture.lightingStyle}. Color intent: ${photographyProfile.capture.colorIntent}.`,
+    negativePrompt: `identity drift, inconsistent face, undisclosed real-world claims, low-quality hands, extra limbs, ${photographyProfile.negativePrompt}`
   };
   const finalPrompt = [
     `CHARACTER CORE\n${blocks.characterCore}`,
     `CONSTITUTION\n${blocks.constitution}`,
     `APPEARANCE BIBLE\n${blocks.appearance}`,
     `SCENE\n${blocks.scene}`,
+    `PHOTOGRAPHY DIRECTION\n${blocks.photographyDirection}`,
     `PLATFORM\n${blocks.platform}`,
     `CAMPAIGN\n${blocks.campaign}`
   ].join("\n\n");
@@ -149,14 +164,32 @@ export function composePromptRecipe(
     contentBriefId: input.contentBriefId ?? null,
     constitutionVersionId: constitution?.id ?? null,
     appearanceProfileId: appearance?.id ?? null,
+    photographyProfileId: photographyProfile.id,
+    compilerVersion: "prompt-studio-v2-photography",
     finalPrompt,
     negativePrompt: blocks.negativePrompt,
-    recipe: { blocks, lineage: { constitutionVersionId: constitution?.id, appearanceProfileId: appearance?.id, contentBriefId: input.contentBriefId }, generationSettings: input.generationSettings ?? {} }
+    recipe: {
+      blocks,
+      lineage: {
+        constitutionVersionId: constitution?.id,
+        appearanceProfileId: appearance?.id,
+        contentBriefId: input.contentBriefId,
+        photographyProfileId: photographyProfile.id,
+        photographyProfileVersion: photographyProfile.version,
+        photographyCapture: photographyProfile.capture,
+        photographyFinish: photographyProfile.finish,
+        photographyExif: photographyProfile.exif,
+        photographyWorkflowId: photographyProfile.comfyWorkflowId
+      },
+      compilerVersion: "prompt-studio-v2-photography",
+      generationSettings: input.generationSettings ?? {}
+    }
   });
   runService.appendRunEvent(run.id, "prompt.generated", "Prompt recipe composed from character identity and brief.", {
     promptRecipeId: recipe.id,
     constitutionVersionId: constitution?.id ?? null,
-    appearanceProfileId: appearance?.id ?? null
+    appearanceProfileId: appearance?.id ?? null,
+    photographyProfileId: photographyProfile.id
   });
   runService.attachRunArtifact(run.id, "prompt_recipe", "Prompt Recipe", { recipeId: recipe.id, finalPrompt, negativePrompt: blocks.negativePrompt });
   runService.completeRun(run.id, "Prompt recipe composition completed.");

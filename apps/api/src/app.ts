@@ -1,6 +1,7 @@
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ComfyUICloudImageGenerationProvider } from "@virtual-agency/providers";
@@ -18,6 +19,11 @@ import {
 import { startCharacterBirthRun } from "./characters/characterBirth";
 import type { ApiConfig } from "./config";
 import { migrateDatabase, openDatabase } from "./db/database";
+import { registerLifeRoutes } from "./life/routes";
+import { migrateLifeDatabase } from "./life/schema";
+import { registerPhotographyRoutes } from "./photography/routes";
+import { seedDefaultPhotographyProfile } from "./photography/profiles";
+import { migratePhotographyDatabase } from "./photography/schema";
 import {
   getCharacterDetail,
   getRun,
@@ -55,15 +61,34 @@ import {
   updatePlatformVariant,
   updateProviderJob,
   updateReferenceImageStatus,
+  activateBodyEntry,
   upsertComfyWorkflow,
   getSetting,
   upsertPlatformPersona
 } from "./db/repositories";
-import { createDraftPackageRun, exportDraftPackage, markDraftPublished, reviewDraft } from "./drafts/draftPackaging";
+import {
+  activateIdentityPack,
+  activateLoraModel,
+  addCalibrationSamples,
+  candidateStages,
+  createIdentityPack,
+  exportTrainingPack,
+  getIdentityPack,
+  insertWritingExemplar,
+  listIdentityPacks,
+  listLoraModels,
+  listWritingExemplars,
+  registerLoraModel,
+  recordIdentityRegression,
+  reviewIdentityReference,
+  updateBodyCanon
+} from "./identity/identityPacks";
+import { createDraftPackageRun, exportDraftPackage, generateAndReviewDraftVoice, markDraftPublished, reviewDraft } from "./drafts/draftPackaging";
 import { composePromptRecipe, createContentBriefFromInput, generateActivityRun, selectActivityCandidate } from "./prompts/promptStudio";
-import { getProviderSettings, testImageAnalysisProvider, testImageGenerationProvider, updateProviderSettings } from "./providers/providerSettings";
+import { getProviderSettings, testCreativeTextProvider, testImageAnalysisProvider, testImageGenerationProvider, updateProviderSettings } from "./providers/providerSettings";
 import {
   contentTiers,
+  preflightComfyIdentityWorkflow,
   normalizeComfyWorkflowInput,
   validateComfyWorkflowDefinition,
   workflowSummaryToInput,
@@ -80,13 +105,20 @@ export function buildApp(config: ApiConfig) {
   ensureStorage(config);
   const db = openDatabase({ databaseUrl: config.databaseUrl });
   migrateDatabase(db);
+  migrateLifeDatabase(db);
+  migratePhotographyDatabase(db);
+  seedDefaultPhotographyProfile(db);
   const runService = new RunService(db);
   const runQueue = new RunQueue(db, runService);
   const automationScheduler = new AutomationScheduler(db, config, runService);
   automationScheduler.start();
 
   const app = Fastify({
-    logger: true
+    logger: true,
+    // Reference images are transported as base64 JSON, which adds roughly 33%
+    // overhead to the original PNG. Keep the limit bounded but large enough for
+    // production-quality 1024px identity references.
+    bodyLimit: 8 * 1024 * 1024
   });
 
   app.addHook("onClose", async () => {
@@ -112,6 +144,9 @@ export function buildApp(config: ApiConfig) {
       }
     }
   });
+
+  registerLifeRoutes(app, db, config, runService);
+  registerPhotographyRoutes(app, db);
 
   app.get("/health", async () => ({
     ok: true,
@@ -406,6 +441,24 @@ export function buildApp(config: ApiConfig) {
     return reply.code(201).send({ voice, character: getCharacterDetail(db, request.params.id) });
   });
 
+  app.post<{ Params: { id: string; entryId: string } }>("/api/characters/:id/appearance/:entryId/activate", async (request, reply) => {
+    try {
+      const appearanceProfiles = activateBodyEntry(db, "character_appearance_profiles", request.params.id, request.params.entryId);
+      return { appearanceProfiles, character: getCharacterDetail(db, request.params.id) };
+    } catch (error) {
+      return reply.code(404).send({ error: error instanceof Error ? error.message : "Appearance version not found" });
+    }
+  });
+
+  app.post<{ Params: { id: string; entryId: string } }>("/api/characters/:id/voice/:entryId/activate", async (request, reply) => {
+    try {
+      const voiceGuides = activateBodyEntry(db, "character_voice_guides", request.params.id, request.params.entryId);
+      return { voiceGuides, character: getCharacterDetail(db, request.params.id) };
+    } catch (error) {
+      return reply.code(404).send({ error: error instanceof Error ? error.message : "Voice version not found" });
+    }
+  });
+
   app.post<{ Params: { id: string }; Body: { platform?: string; body?: string } }>("/api/characters/:id/personas", async (request, reply) => {
     if (!getCharacterDetail(db, request.params.id)) {
       return reply.code(404).send({ error: "Character not found" });
@@ -423,7 +476,10 @@ export function buildApp(config: ApiConfig) {
 
   app.post<{
     Params: { id: string };
-    Body: { originalName?: string; mimeType?: string; base64?: string; status?: string };
+    Body: {
+      originalName?: string; mimeType?: string; base64?: string; status?: string; identityPackId?: string | null;
+      role?: string; view?: string | null; sourceType?: string; parentReferenceId?: string | null; width?: number; height?: number;
+    };
   }>("/api/characters/:id/reference-images", async (request, reply) => {
     if (!getCharacterDetail(db, request.params.id)) {
       return reply.code(404).send({ error: "Character not found" });
@@ -431,8 +487,9 @@ export function buildApp(config: ApiConfig) {
     if (!request.body?.originalName || !request.body?.mimeType || !request.body?.base64) {
       return reply.code(400).send({ error: "Reference image originalName, mimeType, and base64 are required" });
     }
+    const buffer = Buffer.from(request.body.base64, "base64");
     const stored = saveAssetFile(config, {
-      buffer: Buffer.from(request.body.base64, "base64"),
+      buffer,
       originalName: request.body.originalName,
       mimeType: request.body.mimeType
     });
@@ -442,7 +499,16 @@ export function buildApp(config: ApiConfig) {
       originalName: stored.originalName,
       mimeType: stored.mimeType,
       sizeBytes: stored.sizeBytes,
-      status: request.body.status ?? "experimental"
+      status: request.body.status ?? "experimental",
+      identityPackId: request.body.identityPackId ?? null,
+      role: request.body.role ?? (request.body.status === "approved" ? "legacy_origin" : "style_only"),
+      view: request.body.view ?? null,
+      sourceType: request.body.sourceType ?? "uploaded",
+      parentReferenceId: request.body.parentReferenceId ?? null,
+      sha256: createHash("sha256").update(buffer).digest("hex"),
+      width: request.body.width ?? null,
+      height: request.body.height ?? null,
+      isPrimary: request.body.role === "face_primary" || request.body.role === "body_primary" ? 1 : 0
     });
     return reply.code(201).send({ referenceImage, character: getCharacterDetail(db, request.params.id) });
   });
@@ -472,6 +538,140 @@ export function buildApp(config: ApiConfig) {
       return { referenceImages, character: getCharacterDetail(db, request.params.id) };
     }
   );
+
+  app.get<{ Params: { id: string } }>("/api/characters/:id/identity-packs", async (request, reply) => {
+    if (!getCharacterDetail(db, request.params.id)) return reply.code(404).send({ error: "Character not found" });
+    return { packs: listIdentityPacks(db, request.params.id), loraModels: listLoraModels(db, request.params.id) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/characters/:id/identity-packs", async (request, reply) => {
+    try {
+      return reply.code(201).send({ pack: createIdentityPack(db, request.params.id) });
+    } catch (error) {
+      return reply.code(error instanceof Error && error.message === "Character not found" ? 404 : 400).send({ error: error instanceof Error ? error.message : "Unable to create identity pack" });
+    }
+  });
+
+  app.patch<{ Params: { id: string }; Body: { bodyCanon?: Record<string, unknown> } }>("/api/identity-packs/:id/body-canon", async (request, reply) => {
+    try {
+      return { pack: updateBodyCanon(db, request.params.id, request.body?.bodyCanon ?? {}) };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "Unable to update body canon" });
+    }
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { promptRecipeId?: string; stage?: keyof typeof candidateStages; view?: string; limit?: number };
+  }>("/api/identity-packs/:id/generate-candidates", async (request, reply) => {
+    const pack = getIdentityPack(db, request.params.id);
+    if (!pack) return reply.code(404).send({ error: "Identity pack not found" });
+    if (!request.body?.promptRecipeId || !request.body.stage || !(request.body.stage in candidateStages)) {
+      return reply.code(400).send({ error: "promptRecipeId and a valid candidate stage are required" });
+    }
+    const compatibleWorkflow = listComfyWorkflows(db).find((workflow) => {
+      if (workflow.status !== "active" || !workflow.reference_image_node) return false;
+      const definition = JSON.stringify(workflow.workflow).toLowerCase();
+      return definition.includes("pulid") && definition.includes("flux");
+    });
+    if (!compatibleWorkflow) {
+      return reply.code(409).send({
+        error: "A versioned Flux-native PuLID workflow with a mapped reference input is required before pack candidate generation.",
+        setupRequired: true
+      });
+    }
+    const stage = candidateStages[request.body.stage];
+    const filtered = stage.filter((candidate) => !request.body?.view || candidate.view === request.body.view);
+    const selected = filtered.slice(0, Math.max(1, Math.min(request.body.limit ?? filtered.length, 24)));
+    const results = [];
+    for (const candidate of selected) {
+      const suffix = `\n\nIDENTITY PACK CANDIDATE\n${candidate.prompt}\nIdentity conditioning weight: ${candidate.identityWeight}. View: ${candidate.view}.`;
+      const result = await generateImageFromPromptRecipe(db, config, runService, request.body.promptRecipeId, suffix, { seed: candidate.seed, identityPackId: pack.id });
+      if ("asset" in result && result.asset) {
+        const manifest = { ...(result.asset.generation_manifest as Record<string, unknown>), packCandidate: { packId: pack.id, stage: request.body.stage, ...candidate } };
+        db.prepare("update assets set identity_pack_id = ?, identity_gate_status = 'not_evaluated', generation_manifest_json = ?, updated_at = ? where id = ?")
+          .run(pack.id, JSON.stringify(manifest), new Date().toISOString(), result.asset.id);
+      }
+      results.push(result);
+    }
+    return reply.code(201).send({ pack: getIdentityPack(db, pack.id), results });
+  });
+
+  app.post<{
+    Params: { id: string; referenceId: string };
+    Body: { status?: "approved" | "rejected"; role?: string; view?: string | null; assetId?: string | null };
+  }>("/api/identity-packs/:id/references/:referenceId/review", async (request, reply) => {
+    if (!request.body?.status || !["approved", "rejected"].includes(request.body.status)) return reply.code(400).send({ error: "approved or rejected status is required" });
+    try {
+      return { pack: reviewIdentityReference(db, config, request.params.id, request.params.referenceId, { ...request.body, status: request.body.status }) };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "Unable to review identity reference" });
+    }
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { samples?: Array<{ assetId?: string | null; referenceImageId?: string | null; label: "approved" | "rejected"; similarity: number }> };
+  }>("/api/identity-packs/:id/calibrate", async (request, reply) => {
+    try {
+      return { pack: addCalibrationSamples(db, request.params.id, request.body?.samples ?? []) };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "Unable to calibrate identity pack" });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/identity-packs/:id/activate", async (request, reply) => {
+    try {
+      return { pack: activateIdentityPack(db, request.params.id) };
+    } catch (error) {
+      return reply.code(409).send({ error: error instanceof Error ? error.message : "Unable to activate identity pack" });
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { scenes?: Array<{ name: string; attempts: number; passed: boolean }>; knownDriftFalseAccepts?: number } }>("/api/identity-packs/:id/regression", async (request, reply) => {
+    try {
+      return { pack: recordIdentityRegression(db, request.params.id, { scenes: request.body?.scenes ?? [], knownDriftFalseAccepts: request.body?.knownDriftFalseAccepts ?? 0 }) };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "Unable to record regression results" });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/identity-packs/:id/training-export", async (request, reply) => {
+    try {
+      return reply.code(201).send(exportTrainingPack(db, config, runService, request.params.id));
+    } catch (error) {
+      return reply.code(409).send({ error: error instanceof Error ? error.message : "Unable to export training pack" });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/api/characters/:id/lora-models", async (request) => ({ models: listLoraModels(db, request.params.id) }));
+
+  app.post<{
+    Params: { id: string };
+    Body: { identityPackId?: string; comfyModelName?: string; registryReference?: string | null; sha256?: string; baseModel?: string; triggerToken?: string; strength?: number; trainingNotes?: string | null; acceptance?: { fixedRegressionPassed?: boolean; packOnlyBaselinePassed?: boolean; noWardrobeOverfit?: boolean } };
+  }>("/api/characters/:id/lora-models", async (request, reply) => {
+    const body = request.body;
+    if (!body?.identityPackId || !body.comfyModelName || !body.sha256 || !body.baseModel || !body.triggerToken) return reply.code(400).send({ error: "identityPackId, comfyModelName, sha256, baseModel, and triggerToken are required" });
+    try {
+      return reply.code(201).send({ model: registerLoraModel(db, { characterId: request.params.id, ...body } as Parameters<typeof registerLoraModel>[1]) });
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : "Unable to register LoRA" });
+    }
+  });
+
+  app.post<{ Params: { id: string; modelId: string } }>("/api/characters/:id/lora-models/:modelId/activate", async (request, reply) => {
+    try {
+      return { model: activateLoraModel(db, request.params.id, request.params.modelId) };
+    } catch (error) {
+      return reply.code(409).send({ error: error instanceof Error ? error.message : "Unable to activate LoRA" });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/api/characters/:id/writing-exemplars", async (request) => ({ exemplars: listWritingExemplars(db, request.params.id) }));
+  app.post<{ Params: { id: string }; Body: { platform?: string; kind?: string; body?: string; status?: string } }>("/api/characters/:id/writing-exemplars", async (request, reply) => {
+    if (!request.body?.platform || !request.body.body) return reply.code(400).send({ error: "platform and body are required" });
+    return reply.code(201).send({ exemplar: insertWritingExemplar(db, { characterId: request.params.id, platform: request.body.platform, kind: request.body.kind ?? "approved", body: request.body.body, status: request.body.status }) });
+  });
 
   app.post<{ Params: { id: string } }>("/api/characters/:id/birth-run", async (request, reply) => {
     try {
@@ -529,6 +729,7 @@ export function buildApp(config: ApiConfig) {
       captionAngle?: string;
       disclosureFlags?: string;
       desiredOutputs?: string;
+      photographyProfileId?: string | null;
     };
   }>("/api/content-briefs", async (request, reply) => {
     if (!request.body?.characterId || !request.body?.goal || !request.body?.platformTargets || !request.body?.contentPillar) {
@@ -544,7 +745,8 @@ export function buildApp(config: ApiConfig) {
         visualDirection: request.body.visualDirection,
         captionAngle: request.body.captionAngle,
         disclosureFlags: request.body.disclosureFlags,
-        desiredOutputs: request.body.desiredOutputs
+        desiredOutputs: request.body.desiredOutputs,
+        photographyProfileId: request.body.photographyProfileId ?? null
       });
       return reply.code(201).send({ brief });
     } catch (error) {
@@ -558,7 +760,7 @@ export function buildApp(config: ApiConfig) {
   }));
 
   app.post<{
-    Body: { characterId?: string; contentBriefId?: string | null; platform?: string; scene?: string; generationSettings?: unknown };
+    Body: { characterId?: string; contentBriefId?: string | null; platform?: string; scene?: string; photographyProfileId?: string | null; generationSettings?: unknown };
   }>("/api/prompt-recipes/compose", async (request, reply) => {
     if (!request.body?.characterId || !request.body?.platform || !request.body?.scene) {
       return reply.code(400).send({ error: "characterId, platform, and scene are required" });
@@ -569,6 +771,7 @@ export function buildApp(config: ApiConfig) {
         contentBriefId: request.body.contentBriefId ?? null,
         platform: request.body.platform,
         scene: request.body.scene,
+        photographyProfileId: request.body.photographyProfileId ?? null,
         generationSettings: request.body.generationSettings
       });
       return reply.code(201).send({ recipe });
@@ -585,6 +788,10 @@ export function buildApp(config: ApiConfig) {
       overrideReason?: string | null;
       contentTierOverride?: string | null;
       referenceImageId?: string | null;
+      seed?: number;
+      identityPackId?: string | null;
+      loraModelId?: string | null;
+      workflowId?: string | null;
     };
   }>("/api/prompt-recipes/:id/generate-image", async (request, reply) => {
     try {
@@ -592,7 +799,11 @@ export function buildApp(config: ApiConfig) {
         providerOverride: request.body?.providerOverride === "auto" ? undefined : (request.body?.providerOverride as ProviderOverride | undefined),
         overrideReason: request.body?.overrideReason,
         contentTierOverride: request.body?.contentTierOverride,
-        referenceImageId: request.body?.referenceImageId
+        referenceImageId: request.body?.referenceImageId,
+        seed: request.body?.seed,
+        identityPackId: request.body?.identityPackId,
+        loraModelId: request.body?.loraModelId,
+        workflowId: request.body?.workflowId
       });
       if ("error" in result) {
         return reply.code(result.run.status === "needs_review" ? 202 : 502).send(result);
@@ -674,10 +885,21 @@ export function buildApp(config: ApiConfig) {
 
   app.post<{ Params: { id: string } }>("/api/assets/:id/create-draft", async (request, reply) => {
     try {
-      return reply.code(201).send(createDraftPackageRun(db, config, runService, request.params.id));
+      const created = createDraftPackageRun(db, config, runService, request.params.id);
+      const voice = await generateAndReviewDraftVoice(db, config, runService, created.draft.id);
+      return reply.code(201).send({ ...created, draft: voice.draft, voiceReview: voice });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to create draft";
       return reply.code(message.startsWith("Asset not found") ? 404 : 400).send({ error: message });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/drafts/:id/voice-review", async (request, reply) => {
+    try {
+      return await generateAndReviewDraftVoice(db, config, runService, request.params.id);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to review draft voice";
+      return reply.code(message.startsWith("Draft not found") ? 404 : 400).send({ error: message });
     }
   });
 
@@ -850,7 +1072,13 @@ export function buildApp(config: ApiConfig) {
       seedInput: body.seedInput ?? existing?.seed_input ?? "",
       referenceImageNode: body.referenceImageNode ?? existing?.reference_image_node ?? "",
       referenceImageInput: body.referenceImageInput ?? existing?.reference_image_input ?? "",
+      loraModelNode: body.loraModelNode ?? existing?.lora_model_node ?? "",
+      loraModelInput: body.loraModelInput ?? existing?.lora_model_input ?? "",
+      loraStrengthNode: body.loraStrengthNode ?? existing?.lora_strength_node ?? "",
+      loraStrengthInput: body.loraStrengthInput ?? existing?.lora_strength_input ?? "",
       outputNodeIds: body.outputNodeIds ?? existing?.output_node_ids ?? [],
+      rawOutputNodeIds: body.rawOutputNodeIds ?? existing?.raw_output_node_ids ?? [],
+      finishedOutputNodeIds: body.finishedOutputNodeIds ?? existing?.finished_output_node_ids ?? [],
       defaultForTiers: body.defaultForTiers ?? existing?.default_for_tiers ?? [],
       status: body.status ?? existing?.status ?? "draft"
     });
@@ -859,6 +1087,8 @@ export function buildApp(config: ApiConfig) {
       ...normalized,
       id: workflowId ?? normalized.id,
       outputNodeIds: validation.valid ? validation.outputNodeIds : normalized.outputNodeIds,
+      rawOutputNodeIds: normalized.rawOutputNodeIds,
+      finishedOutputNodeIds: normalized.finishedOutputNodeIds,
       status: validation.valid ? normalized.status ?? "draft" : "invalid",
       validationError: validation.error
     });
@@ -879,8 +1109,11 @@ export function buildApp(config: ApiConfig) {
     return { settings: getProviderSettings(db, config) };
   });
 
-  app.post<{ Body: { capability?: "image_generation" | "image_analysis" } }>("/api/settings/providers/test", async (request) => {
+  app.post<{ Body: { capability?: "image_generation" | "image_analysis" | "creative_text" } }>("/api/settings/providers/test", async (request) => {
     const capability = request.body?.capability ?? "image_generation";
+    if (capability === "creative_text") {
+      return testCreativeTextProvider(db, config, runService);
+    }
     if (capability === "image_analysis") {
       return testImageAnalysisProvider(db, config, runService);
     }
@@ -918,10 +1151,24 @@ export function buildApp(config: ApiConfig) {
     const updated = upsertComfyWorkflow(db, {
       ...workflowSummaryToInput(workflow),
       outputNodeIds: validation.valid ? validation.outputNodeIds : workflow.output_node_ids,
+      rawOutputNodeIds: workflow.raw_output_node_ids,
+      finishedOutputNodeIds: workflow.finished_output_node_ids,
       status: validation.valid && workflow.status === "invalid" ? "draft" : workflow.status,
       validationError: validation.error
     });
     return { workflow: updated, validation };
+  });
+
+  app.post<{ Params: { workflowId: string } }>("/api/settings/comfy-workflows/:workflowId/preflight", async (request, reply) => {
+    const workflow = getComfyWorkflow(db, request.params.workflowId);
+    if (!workflow) return reply.code(404).send({ error: "Comfy workflow not found" });
+    const settings = getProviderSettings(db, config);
+    const preflight = await preflightComfyIdentityWorkflow({
+      workflow: workflow.workflow,
+      baseUrl: settings.comfyuiCloudBaseUrl,
+      apiKey: getSetting(db, "comfyuiCloudApiKey") ?? config.comfyuiCloudApiKey
+    });
+    return reply.code(preflight.ready ? 200 : 409).send({ preflight });
   });
 
   app.post<{ Params: { workflowId: string }; Body: { tier?: string } }>("/api/settings/comfy-workflows/:workflowId/activate", async (request, reply) => {
@@ -935,6 +1182,15 @@ export function buildApp(config: ApiConfig) {
     if (!validation.valid) {
       upsertComfyWorkflow(db, { ...workflowSummaryToInput(workflow), status: "invalid", validationError: validation.error });
       return reply.code(400).send({ error: validation.error, validation });
+    }
+    if (["pulid_flux", "lora_flux2"].includes(workflow.identity_method ?? "")) {
+      const settings = getProviderSettings(db, config);
+      const preflight = await preflightComfyIdentityWorkflow({
+        workflow: workflow.workflow,
+        baseUrl: settings.comfyuiCloudBaseUrl,
+        apiKey: getSetting(db, "comfyuiCloudApiKey") ?? config.comfyuiCloudApiKey
+      });
+      if (!preflight.ready) return reply.code(409).send({ error: preflight.error, setupRequired: true, preflight });
     }
     const ready = upsertComfyWorkflow(db, {
       ...workflowSummaryToInput(workflow),
@@ -965,6 +1221,10 @@ export function buildApp(config: ApiConfig) {
         seedInput: workflow.seed_input ?? undefined,
         referenceImageNode: workflow.reference_image_node ?? undefined,
         referenceImageInput: workflow.reference_image_input ?? undefined,
+        loraModelNode: workflow.lora_model_node ?? undefined,
+        loraModelInput: workflow.lora_model_input ?? undefined,
+        loraStrengthNode: workflow.lora_strength_node ?? undefined,
+        loraStrengthInput: workflow.lora_strength_input ?? undefined,
         outputNodeIds: workflow.output_node_ids
       }
     });

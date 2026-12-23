@@ -12,6 +12,7 @@ export interface ApiConfig {
   hermesApiKey: string;
   hermesImageGenerationPath: string;
   hermesImageAnalysisPath: string;
+  hermesTextGenerationPath: string;
   comfyuiCloudBaseUrl: string;
   comfyuiCloudApiKey: string;
   comfyuiCloudGenerationPath: string;
@@ -26,6 +27,7 @@ export interface ApiConfig {
   wavespeedApiKey: string;
   wavespeedImageGenerationPath: string;
   publicApiHost: string;
+  identityEvaluatorUrl: string;
 }
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -50,6 +52,7 @@ export function loadConfig(): ApiConfig {
     hermesApiKey: process.env.HERMES_API_KEY ?? "",
     hermesImageGenerationPath: process.env.HERMES_IMAGE_GENERATION_PATH ?? "",
     hermesImageAnalysisPath: process.env.HERMES_IMAGE_ANALYSIS_PATH ?? "",
+    hermesTextGenerationPath: process.env.HERMES_TEXT_GENERATION_PATH ?? "/v1/chat/completions",
     comfyuiCloudBaseUrl: process.env.COMFYUI_CLOUD_BASE_URL ?? "https://cloud.comfy.org",
     comfyuiCloudApiKey: process.env.COMFYUI_CLOUD_API_KEY ?? process.env.COMFY_API_KEY ?? "",
     comfyuiCloudGenerationPath: process.env.COMFYUI_CLOUD_GENERATION_PATH ?? "/api/prompt",
@@ -63,6 +66,7 @@ export function loadConfig(): ApiConfig {
     wavespeedBaseUrl: process.env.WAVESPEED_BASE_URL ?? "https://api.wavespeed.ai/api/v3",
     wavespeedApiKey: process.env.WAVESPEED_API_KEY ?? "",
     wavespeedImageGenerationPath: process.env.WAVESPEED_IMAGE_GENERATION_PATH ?? "/wavespeed-ai/flux-dev",
+    identityEvaluatorUrl: process.env.IDENTITY_EVALUATOR_URL ?? "http://127.0.0.1:4318",
     publicApiHost: publicApiHost || (process.env.API_HOST === "0.0.0.0" || process.env.API_HOST === undefined ? "127.0.0.1" : process.env.API_HOST)
   };
 }

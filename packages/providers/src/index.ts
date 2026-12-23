@@ -17,6 +17,8 @@ export interface GenerateImageRequest {
     mimeType?: string;
   }>;
   outputDir?: string;
+  seed?: number;
+  generationManifest?: Record<string, unknown>;
 }
 
 export interface GenerateImageResult {
@@ -24,6 +26,13 @@ export interface GenerateImageResult {
   status: ProviderJobStatus;
   assetId?: string;
   filePath?: string;
+  outputs?: Array<{
+    nodeId: string | null;
+    role: "raw" | "finished" | "output";
+    filename: string;
+    mimeType: string;
+    b64Json: string;
+  }>;
   metadata: Record<string, unknown>;
 }
 
@@ -31,6 +40,7 @@ export interface AnalyzeImageRequest {
   assetId: string;
   imagePath?: string;
   prompt?: string;
+  referenceImages?: Array<{ path: string; label?: string }>;
 }
 
 export interface AnalyzeImageResult {
@@ -58,6 +68,11 @@ export interface CreativeTextResult {
 
 export interface ImageGenerationProvider {
   name: string;
+  capabilities: {
+    supportsIdentityReference: boolean;
+    supportsBodyReference: boolean;
+    supportsCharacterLoRA: boolean;
+  };
   generateImage(request: GenerateImageRequest): Promise<GenerateImageResult>;
 }
 
@@ -96,7 +111,13 @@ export interface WorkflowMappings {
   seedInput?: string;
   referenceImageNode?: string;
   referenceImageInput?: string;
+  loraModelNode?: string;
+  loraModelInput?: string;
+  loraStrengthNode?: string;
+  loraStrengthInput?: string;
   outputNodeIds?: string[];
+  rawOutputNodeIds?: string[];
+  finishedOutputNodeIds?: string[];
 }
 
 export class ProviderGenerationError extends Error {
@@ -288,7 +309,17 @@ function applyWorkflowMappings(workflow: Record<string, unknown>, mappings: Work
   setWorkflowInput(next, mappings?.positivePromptNode, mappings?.positivePromptInput, request.prompt);
   setWorkflowInput(next, mappings?.negativePromptNode, mappings?.negativePromptInput, request.negativePrompt ?? "");
   if (mappings?.seedNode && mappings?.seedInput) {
-    setWorkflowInput(next, mappings.seedNode, mappings.seedInput, Math.floor(Math.random() * 1_000_000_000));
+    setWorkflowInput(next, mappings.seedNode, mappings.seedInput, request.seed ?? Math.floor(Math.random() * 1_000_000_000));
+  }
+  const lora = request.generationManifest?.lora;
+  if (lora && typeof lora === "object") {
+    const record = lora as Record<string, unknown>;
+    if (typeof record.modelName === "string") {
+      setWorkflowInput(next, mappings?.loraModelNode, mappings?.loraModelInput, record.modelName);
+    }
+    if (Number.isFinite(Number(record.strength))) {
+      setWorkflowInput(next, mappings?.loraStrengthNode, mappings?.loraStrengthInput, Number(record.strength));
+    }
   }
   return next;
 }
@@ -360,6 +391,48 @@ function findOutputFile(value: unknown): { filename: string; subfolder?: string;
   return undefined;
 }
 
+function findOutputFiles(value: unknown): Array<{ filename: string; subfolder?: string; type?: string }> {
+  const files: Array<{ filename: string; subfolder?: string; type?: string }> = [];
+  const visit = (current: unknown) => {
+    if (!current || typeof current !== "object") return;
+    if (Array.isArray(current)) {
+      current.forEach(visit);
+      return;
+    }
+    const record = current as Record<string, unknown>;
+    if (typeof record.filename === "string") {
+      files.push({
+        filename: record.filename,
+        subfolder: typeof record.subfolder === "string" ? record.subfolder : undefined,
+        type: typeof record.type === "string" ? record.type : "output"
+      });
+      return;
+    }
+    Object.values(record).forEach(visit);
+  };
+  visit(value);
+  return files;
+}
+
+function comfyOutputFiles(details: Record<string, unknown>, mappings?: WorkflowMappings) {
+  const outputRecord = details.outputs && typeof details.outputs === "object" && !Array.isArray(details.outputs)
+    ? details.outputs as Record<string, unknown>
+    : {};
+  const requested = new Set(mappings?.outputNodeIds ?? []);
+  const raw = new Set(mappings?.rawOutputNodeIds ?? []);
+  const finished = new Set(mappings?.finishedOutputNodeIds ?? []);
+  const entries = Object.entries(outputRecord)
+    .filter(([nodeId]) => requested.size === 0 || requested.has(nodeId) || raw.has(nodeId) || finished.has(nodeId))
+    .flatMap(([nodeId, value]) => findOutputFiles(value).map((file) => ({
+      ...file,
+      nodeId,
+      role: finished.has(nodeId) ? "finished" as const : raw.has(nodeId) ? "raw" as const : "output" as const
+    })));
+  if (entries.length > 0) return entries;
+  const preview = findOutputFile(details.preview_output);
+  return preview ? [{ ...preview, nodeId: null, role: "output" as const }] : [];
+}
+
 function providerFailure(provider: string, statusCode: number | undefined, payload: Record<string, unknown>, message: string) {
   const text = JSON.stringify(payload).toLowerCase();
   const code =
@@ -382,6 +455,7 @@ function providerFailure(provider: string, statusCode: number | undefined, paylo
 
 export class MockImageGenerationProvider implements ImageGenerationProvider {
   name = "mock-image-generation";
+  capabilities = { supportsIdentityReference: true, supportsBodyReference: true, supportsCharacterLoRA: true };
 
   async generateImage(request: GenerateImageRequest): Promise<GenerateImageResult> {
     return {
@@ -434,8 +508,33 @@ export class MockCreativeTextProvider implements CreativeTextProvider {
   }
 }
 
+export class HermesCreativeTextProvider implements CreativeTextProvider {
+  name = "hermes-creative-text";
+
+  constructor(private readonly config: HttpProviderConfig) {}
+
+  async generateText(request: CreativeTextRequest): Promise<CreativeTextResult> {
+    const baseUrl = requireConfig(this.config.baseUrl, "HERMES_BASE_URL");
+    const path = requireConfig(this.config.generationPath, "HERMES_TEXT_GENERATION_PATH");
+    const payload = await postHermesChat(baseUrl, path, this.config.apiKey, [
+      {
+        role: "system",
+        content: "You are the Virtual Agency Studio Life Planner. Return only compact JSON matching the requested schema. Never invent database IDs."
+      },
+      {
+        role: "user",
+        content: `${request.prompt}\n\nCONTEXT\n${JSON.stringify(request.context ?? {})}`
+      }
+    ]);
+    const text = extractMessageContent(payload);
+    if (!text.trim()) throw new Error("Hermes creative-text planning returned no message content.");
+    return { provider: this.name, status: "completed", text, metadata: { schema: "life-planner-v1" } };
+  }
+}
+
 export class HermesImageGenerationProvider implements ImageGenerationProvider {
   name = "hermes-image-generation";
+  capabilities = { supportsIdentityReference: false, supportsBodyReference: false, supportsCharacterLoRA: false };
 
   constructor(private readonly config: HttpProviderConfig) {}
 
@@ -509,6 +608,7 @@ export class HermesImageGenerationProvider implements ImageGenerationProvider {
 
 export class OpenAIImageGenerationProvider implements ImageGenerationProvider {
   name = "openai-image-generation";
+  capabilities = { supportsIdentityReference: false, supportsBodyReference: false, supportsCharacterLoRA: false };
 
   constructor(private readonly config: HttpProviderConfig) {}
 
@@ -577,7 +677,15 @@ export class HermesImageAnalysisProvider implements ImageAnalysisProvider {
             (request.prompt ? `Original prompt: ${request.prompt}` : "")
         }
       ];
+      for (const reference of request.referenceImages ?? []) {
+        const referenceUrl = localImageDataUrl(reference.path);
+        if (referenceUrl) {
+          content.push({ type: "text", text: `Identity source-of-truth reference: ${reference.label ?? "approved face primary"}. Compare the candidate against this image.` });
+          content.push({ type: "image_url", image_url: { url: referenceUrl, detail: "high" } });
+        }
+      }
       if (imageUrl) {
+        content.push({ type: "text", text: "Candidate generated image:" });
         content.push({ type: "image_url", image_url: { url: imageUrl, detail: "high" } });
       } else if (request.imagePath) {
         content[0].text = `${content[0].text}\nImage path available to the API caller: ${request.imagePath}`;
@@ -631,8 +739,15 @@ export class HermesImageAnalysisProvider implements ImageAnalysisProvider {
 
 export class ComfyUICloudImageGenerationProvider implements ImageGenerationProvider {
   name = "comfyui-cloud-image-generation";
+  capabilities: ImageGenerationProvider["capabilities"];
 
-  constructor(private readonly config: HttpProviderConfig) {}
+  constructor(private readonly config: HttpProviderConfig) {
+    this.capabilities = {
+      supportsIdentityReference: Boolean(config.workflowMappings?.referenceImageNode),
+      supportsBodyReference: Boolean(config.workflowMappings?.referenceImageNode),
+      supportsCharacterLoRA: true
+    };
+  }
 
   async generateImage(request: GenerateImageRequest): Promise<GenerateImageResult> {
     const baseUrl = requireConfig(this.config.baseUrl, "COMFYUI_CLOUD_BASE_URL");
@@ -739,34 +854,46 @@ export class ComfyUICloudImageGenerationProvider implements ImageGenerationProvi
       if (!detailsResponse.ok) {
         throw providerFailure(this.name, detailsResponse.status, details, `ComfyUI Cloud job details failed with ${detailsResponse.status}`);
       }
-      const outputFile = findOutputFile(details);
-      if (outputFile) {
-        const viewUrl = new URL(endpoint(baseUrl, "/api/view"));
-        viewUrl.searchParams.set("filename", outputFile.filename);
-        if (outputFile.subfolder) viewUrl.searchParams.set("subfolder", outputFile.subfolder);
-        viewUrl.searchParams.set("type", outputFile.type ?? "output");
-        const fileResponse = await fetch(viewUrl.toString(), {
-          method: "GET",
-          headers: comfyCloudHeaders(apiKey)
-        });
-        if (!fileResponse.ok) {
-          const failurePayload = (await fileResponse.json().catch(() => ({}))) as Record<string, unknown>;
-          throw providerFailure(this.name, fileResponse.status, failurePayload, `ComfyUI Cloud output download failed with ${fileResponse.status}`);
-        }
-        const buffer = Buffer.from(await fileResponse.arrayBuffer());
-        const mimeType = fileResponse.headers.get("content-type") ?? mimeTypeForPath(outputFile.filename);
+      const outputFiles = comfyOutputFiles(details, this.config.workflowMappings);
+      if (outputFiles.length > 0) {
+        const outputs = await Promise.all(outputFiles.map(async (outputFile) => {
+          const viewUrl = new URL(endpoint(baseUrl, "/api/view"));
+          viewUrl.searchParams.set("filename", outputFile.filename);
+          if (outputFile.subfolder) viewUrl.searchParams.set("subfolder", outputFile.subfolder);
+          viewUrl.searchParams.set("type", outputFile.type ?? "output");
+          const fileResponse = await fetch(viewUrl.toString(), {
+            method: "GET",
+            headers: comfyCloudHeaders(apiKey)
+          });
+          if (!fileResponse.ok) {
+            const failurePayload = (await fileResponse.json().catch(() => ({}))) as Record<string, unknown>;
+            throw providerFailure(this.name, fileResponse.status, failurePayload, `ComfyUI Cloud output download failed with ${fileResponse.status}`);
+          }
+          const buffer = Buffer.from(await fileResponse.arrayBuffer());
+          const mimeType = fileResponse.headers.get("content-type") ?? mimeTypeForPath(outputFile.filename);
+          return {
+            nodeId: outputFile.nodeId,
+            role: outputFile.role,
+            filename: outputFile.filename,
+            mimeType,
+            b64Json: buffer.toString("base64")
+          };
+        }));
+        const primaryOutput = outputs.find((output) => output.role === "finished") ?? outputs[0];
         return {
           provider: this.name,
           status: "completed",
           assetId: promptId,
+          outputs,
           metadata: {
             ...payload,
             status: statusPayload,
             details,
-            outputFile,
+            outputFile: outputFiles.find((output) => output.nodeId === primaryOutput.nodeId && output.filename === primaryOutput.filename) ?? outputFiles[0],
+            outputFiles,
             uploadedReference,
-            b64_json: buffer.toString("base64"),
-            mimeType
+            b64_json: primaryOutput.b64Json,
+            mimeType: primaryOutput.mimeType
           }
         };
       }
@@ -789,6 +916,7 @@ export class ComfyUICloudImageGenerationProvider implements ImageGenerationProvi
 
 export class WaveSpeedImageGenerationProvider implements ImageGenerationProvider {
   name = "wavespeed-image-generation";
+  capabilities = { supportsIdentityReference: false, supportsBodyReference: false, supportsCharacterLoRA: false };
 
   constructor(private readonly config: HttpProviderConfig) {}
 

@@ -10,7 +10,7 @@ Virtual Agency Studio is used by a single local operator running an AI influence
 
 ## Product Purpose
 
-The product manages AI influencer characters through observable, human-approved automation. Success means the operator can see what every run did, what needs review, which assets and drafts are ready, and where identity changes require approval. The central primitive is a Run, and every automated action should leave readable events, artifacts, decisions, and review gates.
+The product manages AI influencer characters through observable, human-approved automation. VAS preserves identity while accumulating lived experience: images and posts document coherent Life Arcs, Experiences, emotions, and memories rather than existing as isolated outputs. Success means the operator can see what every run did, what needs review, which assets and drafts are ready, what a talent is experiencing now, and where identity or canon changes require approval. The central automation primitive remains a Run, and every automated action should leave readable events, artifacts, decisions, and review gates.
 
 ## Brand Personality
 

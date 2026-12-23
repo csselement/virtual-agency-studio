@@ -17,6 +17,7 @@ import {
   readCharacterRouteState,
   readDraftRouteState,
   readFeedbackRouteState,
+  readPromptRouteState,
   readReviewRouteState,
   safeAssetAltText,
   profileReferenceImage,
@@ -629,6 +630,7 @@ describe("web app config", () => {
         hermesBaseUrl: "http://127.0.0.1:4000",
         hermesImageGenerationPath: "/images",
         hermesImageAnalysisPath: "/analysis",
+        hermesTextGenerationPath: "/v1/chat/completions",
         comfyuiCloudBaseUrl: "https://cloud.comfy.org",
         comfyuiCloudGenerationPath: "/api/prompt",
         openaiBaseUrl: "https://api.openai.com/v1",
@@ -714,6 +716,7 @@ describe("web app config", () => {
       ["logs", "Production Logs"],
       ["providers", "Providers"],
       ["workflows", "Workflow Engines"],
+      ["photography", "Photography"],
       ["automation", "Automation"],
       ["manual", "Console"],
       ["audit", "Technical Audit"]
@@ -1012,6 +1015,11 @@ describe("web app config", () => {
     expect(readDraftRouteState("?status=needs_review")).toEqual({ status: "needs_review" });
     expect(readCalendarRouteState("?bucket=needs_feedback")).toEqual({ bucket: "needs_feedback" });
     expect(readFeedbackRouteState("?eventId=publish_event_123")).toEqual({ eventId: "publish_event_123" });
+    expect(readPromptRouteState("?characterId=char_mara&briefId=brief_pool&recipeId=recipe_pool")).toEqual({
+      characterId: "char_mara",
+      briefId: "brief_pool",
+      recipeId: "recipe_pool"
+    });
     expect(readReviewRouteState("?type=career_direction")).toEqual({ type: "career_direction" });
     expect(readReviewRouteState("?type=unknown")).toEqual({ type: "all" });
   });

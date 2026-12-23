@@ -15,7 +15,9 @@
     "build:packages": "npm --workspace @virtual-agency/shared run build && npm --workspace @virtual-agency/providers run build",
     "deploy:orangepi": "bash scripts/deploy-orangepi.sh",
     "comfy:install-faceid": "node scripts/install-comfy-faceid-workflow.mjs",
+    "comfy:install-flux2-lora": "node scripts/install-comfy-flux2-lora-workflow.mjs",
     "smoke:demo": "node scripts/smoke-demo.mjs",
+    "sync:comfy-archive": "node scripts/sync-comfy-cloud-archive.mjs",
     "test": "npm run build:packages && npm run test --workspaces --if-present",
     "typecheck": "npm run build:packages && npm run typecheck --workspaces --if-present",
     "verify:design": "node scripts/verify-design-system.mjs"

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { migrateDatabase, openDatabase } from "./database";
+import { migrateLifeDatabase } from "../life/schema";
 import { listCharacters, listRunEvents, listRuns, seedDemoData } from "./repositories";
 
 describe("database initialization", () => {
@@ -11,6 +12,7 @@ describe("database initialization", () => {
     const db = openDatabase({ databaseUrl: join(dir, "agency.sqlite") });
 
     migrateDatabase(db);
+    migrateLifeDatabase(db);
     const seedResult = seedDemoData(db);
 
     const characters = listCharacters(db);
@@ -22,6 +24,8 @@ describe("database initialization", () => {
     expect(characters[0].name).toBe("Mira Vale");
     expect(runs).toHaveLength(1);
     expect(events.map((event) => event.type)).toContain("run.completed");
+    expect(db.prepare("select name from sqlite_master where type='table' and name='experiences'").get()).toBeTruthy();
+    expect((db.prepare("pragma table_info(character_memory_entries)").all() as Array<{ name: string }>).map((column) => column.name)).toContain("fingerprint");
 
     db.close();
     rmSync(dir, { recursive: true, force: true });
