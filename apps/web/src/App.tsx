@@ -5411,7 +5411,11 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
                 <div className="analysis-panel">
                   <div className="score-grid">
                     <span><strong>{selectedAsset.latestAnalysis.identity_score ?? "—"}</strong><small>Identity</small></span>
-                    <span><strong>{selectedAsset.latestAnalysis.quality_score ?? "—"}</strong><small>Quality</small></span>
+                    {selectedAsset.latestAnalysis.raw?.visualQa?.metadata?.limbReview?.verdict === "defect" ? (
+                      <span><strong>Failed</strong><small>Anatomy</small></span>
+                    ) : (
+                      <span><strong>{selectedAsset.latestAnalysis.quality_score ?? "—"}</strong><small>Quality</small></span>
+                    )}
                     <span><strong>{selectedAsset.latestAnalysis.story_fit_score ?? "—"}</strong><small>Story fit</small></span>
                   </div>
                   <p>{selectedAsset.latestAnalysis.identity_notes}</p>

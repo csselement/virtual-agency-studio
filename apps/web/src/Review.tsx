@@ -210,6 +210,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
       : a?.latestAnalysis;
   const evidence = analysis?.raw?.visualQa?.metadata;
   const anatomy = evidence?.limbReview;
+  const defect = anatomy?.verdict === "defect" ? anatomy : undefined;
   const directions = Object.entries(evidence?.directionChecks ?? {});
   const directionLabel: Record<string, string> = {
     subjectSide: "Position",
@@ -295,6 +296,8 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                     ? "Check incomplete"
                     : !analysis
                       ? "Not checked"
+                      : defect
+                        ? (failedMatch ? "Face and anatomy checks failed" : "Anatomy check failed")
                       : failedMatch
                         ? "Face check failed"
                         : a.identity_gate_status === "failed_quality"
@@ -310,7 +313,9 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
               {check?.error && <small>{check.error}</small>}
               {analysis && !retry && (
                 <>
-                  {analysis.summary && analysis.summary !== "Face check failed" && (
+                  {defect ? (
+                    <small>{defect.arms.verdict === "defect" ? defect.arms.note : defect.summary}</small>
+                  ) : analysis.summary && analysis.summary !== "Face check failed" && (
                     <small>{analysis.summary}</small>
                   )}
                   <small>{analysis.identity_notes}</small>

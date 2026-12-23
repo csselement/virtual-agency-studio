@@ -527,7 +527,7 @@ export function Booking({ data, navigate }: View) {
             {cloud && selections.every((s) => s.selectedId) && (
               <p role="status" className="va-note">
                 Five images including the portrait. FLUX.2 Klein supports up to four references.
-                Set one item to None for a more reliable match.
+                Set one item to None to stay within that limit.
               </p>
             )}
             <fieldset className="va-fields" disabled={locked} onChange={invalidate}>
