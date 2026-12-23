@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { decisions, resolveBooking, livePosts, type Board } from "./board";
+import type { AppData } from "./App";
+const board = {
+  people: [
+    { id: "a", name: "June", identityProposals: [], referenceImages: [] },
+    { id: "b", name: "Lee", identityProposals: [], referenceImages: [] },
+  ],
+  briefs: [{ id: "x", character_id: "a" }],
+  recipes: [{ id: "r", character_id: "a", content_brief_id: "x", experience_scene_id: "scene" }],
+  stories: [],
+  assets: [],
+  drafts: [],
+  events: [],
+} as unknown as Board;
+describe("Agency workspace", () => {
+  it("keeps a Life scene with its recipe and rejects mixed identities or stale links", () => {
+    const link = { characterId: "a", briefId: "x", recipeId: "r" };
+    expect(resolveBooking(board, link)?.recipe?.experience_scene_id).toBe("scene");
+    for (const invalid of [{ characterId: "b" }, { recipeId: "wrong" }, { briefId: "" }])
+      expect(resolveBooking(board, { ...link, ...invalid })).toBeNull();
+  });
+  it("keeps the complete queue and revision work without counting its production run again", () => {
+    const drafts = Array.from({ length: 12 }, (_, i) => ({
+      id: "d" + i,
+      character_id: "a",
+      run_id: "run" + i,
+      status: i === 0 ? "changes_requested" : "needs_review",
+      variants: [],
+      title: "Draft",
+    }));
+    const rows = decisions({
+      board: { ...board, drafts },
+      characters: board.people,
+      runs: [{ id: "run0", status: "needs_review" }],
+    } as unknown as AppData);
+    expect(rows).toHaveLength(12);
+    expect(rows.find((row) => row.id === "social:d0")?.statusLabel).toBe("Changes requested");
+  });
+  it("shows only unresolved Life proposals and keeps ordinary idea generation in Bookings", () => {
+    const runs = ["life_planning", "life_planning", "daily_activity"].map((type, i) => ({
+      type,
+      id: String(i),
+      character_id: "a",
+      status: "needs_review",
+    }));
+    const stories = ["active", "proposed"].map((status, i) => ({
+      title: "Chapter " + i,
+      character_id: "a",
+      status,
+      planning_run_id: String(i),
+    }));
+    expect(
+      decisions({ board: { ...board, stories }, characters: board.people, runs } as unknown as AppData).map(
+        (p) => p.title,
+      ),
+    ).toEqual(["Chapter 1"]);
+  });
+  it("retains simultaneous publications without assigning dates to drafts", () => {
+    const events = ["published", "scheduled", "needs_feedback", "published"].map((status, i) => ({
+      id: String(i),
+      status,
+      published_at: i === 3 ? null : "2026-04-09T12:00:00Z",
+    }));
+    expect(livePosts({ ...board, events } as Board).map((e) => e.id)).toEqual(["0", "2"]);
+  });
+});

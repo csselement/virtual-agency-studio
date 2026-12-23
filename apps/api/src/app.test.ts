@@ -38,6 +38,23 @@ function testConfig(dir: string, overrides: Partial<ApiConfig> = {}): ApiConfig 
 }
 
 describe("api app", () => {
+  it("keeps an existing brief scoped to its talent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vas-booking-"));
+    const app = buildApp(testConfig(dir));
+    try {
+      const post = (url: string, payload: Record<string,string>) => app.inject({ method: "POST", url, payload });
+      const a = (await post("/api/characters", {name:"First"})).json().character.id;
+      const b = (await post("/api/characters", {name:"Second"})).json().character.id;
+      const brief = (await post("/api/content-briefs", {characterId:b,goal:"Portrait",platformTargets:"Instagram",contentPillar:"Style",visualDirection:"Studio"})).json().brief;
+      const composed = await post("/api/prompt-recipes/compose", {characterId:a,contentBriefId:brief.id,platform:"Instagram",scene:"Studio"});
+      expect(composed.statusCode).toBe(400);
+      expect(composed.json().error).toContain("belonging");
+    } finally {
+      await app.close();
+      rmSync(dir, {recursive:true, force:true});
+    }
+  });
+
   it("returns health", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vas-api-"));
     const app = buildApp(testConfig(dir));
@@ -841,7 +858,27 @@ describe("api app", () => {
     expect(edited.statusCode).toBe(200);
     expect(edited.json().variant.caption).toBe("Edited Instagram caption.");
 
-    const exported = await app.inject({ method: "POST", url: `/api/drafts/${draft.id}/export` });
+    const path = `/api/drafts/${draft.id}`;
+    const decide = (status: string, reason?: string) => app.inject({method:"PATCH", url:path, payload:{status, reason}});
+    const exportFiles = () => app.inject({ method: "POST", url: path + "/export" });
+    const record = () => app.inject({method:"POST", url:path+"/publish", payload:{platform:"instagram"}});
+    expect((await record()).statusCode).toBe(400);
+    expect((await exportFiles()).statusCode).toBe(400);
+    expect((await decide("published")).statusCode).toBe(400);
+    expect((await decide("changes_requested")).statusCode).toBe(400);
+    const revised = (await decide("changes_requested", "Replace the last sentence.")).json().draft;
+    expect(revised).toMatchObject({status:"changes_requested", revisionNote:"Replace the last sentence."});
+    expect((await decide("approved")).statusCode).toBe(400);
+    expect((await decide("needs_review")).statusCode).toBe(200);
+    expect((await decide("approved")).statusCode).toBe(200);
+    expect((await record()).statusCode).toBe(400);
+    const previous = (await exportFiles()).json().package;
+    await app.inject({method:"PATCH",url:`/api/platform-variants/${instagram.id}`,payload:{caption:"Revised caption."}});
+    expect((await record()).statusCode).toBe(400);
+    expect((await exportFiles()).statusCode).toBe(400);
+    expect((await decide("approved")).statusCode).toBe(200);
+    const exported = await exportFiles();
+    expect(exported.json().package.export_path).not.toBe(previous.export_path);
     expect(exported.statusCode).toBe(201);
     expect(exported.json().package.files).toContain("caption_instagram.txt");
     expect(exported.json().package.files).toContain("metadata.json");
@@ -856,6 +893,7 @@ describe("api app", () => {
     expect(published.json().draft.status).toBe("published");
     expect(published.json().event.live_url).toBe("https://example.com/post/1");
 
+    expect((await record()).statusCode).toBe(400);
     const ledger = await app.inject({ method: "GET", url: "/api/publishing-events" });
     expect(ledger.json().events.map((event: { draft_id: string }) => event.draft_id)).toContain(draft.id);
 
@@ -895,6 +933,8 @@ describe("api app", () => {
       status: "attention",
       primaryActionPath: "/drafts?status=needs_review"
     });
+    await app.inject({method: "PATCH",url:`/api/drafts/${draftId}`,payload:{status:"approved"}});
+    await app.inject({method: "POST",url:`/api/drafts/${draftId}/export`});
     const published = await app.inject({ method: "POST", url: `/api/drafts/${draftId}/publish`, payload: { platform: "instagram", liveUrl: "https://example.com/reflection" } });
     const eventId = published.json().event.id;
     const feedbackDueSummary = await app.inject({ method: "GET", url: "/api/workflow/summary" });

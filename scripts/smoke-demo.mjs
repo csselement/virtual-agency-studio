@@ -81,6 +81,7 @@ async function main() {
     throw new Error("Daily automation did not create a draft. Check run events for review gate details.");
   }
 
+  await request(`/api/drafts/${draftId}`, { method: "PATCH", body: {status: "approved", reason: "Mock review"} });
   const exported = await request(`/api/drafts/${draftId}/export`, { method: "POST", body: {} });
   const published = await request(`/api/drafts/${draftId}/publish`, {
     method: "POST",

@@ -87,6 +87,12 @@ for (const [index, rawLine] of lines.entries()) {
   }
 }
 
+const office = readFileSync(resolve("apps/web/src/office.css"), "utf8");
+for (const selector of [".va-shell", ".va-dock", ".brand-mark", ".brand strong", ":focus-visible", '[data-theme="dark"]', ".life-now-card", ".va-list"]) {
+  if (!office.includes(selector)) failures.push("Missing Agency style " + selector);
+}
+if (!/max-width:\s*740px/.test(office)) failures.push("Missing mobile Agency layout");
+
 if (failures.length) {
   console.error("Design-system verification failed:");
   for (const failure of failures) {

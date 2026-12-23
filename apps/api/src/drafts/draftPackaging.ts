@@ -97,8 +97,8 @@ function readinessNote(asset: AssetSummary) {
 export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runService: RunService, assetId: string) {
   const asset = getAsset(db, assetId);
   if (!asset) throw new Error(`Asset not found: ${assetId}`);
-  if (!["approved_post_asset", "approved_reference", "candidate"].includes(asset.status)) {
-    throw new Error(`Asset must be approved or candidate before draft packaging. Current status: ${asset.status}`);
+  if (asset.status !== "approved_post_asset") {
+    throw new Error(`Approve this shot for a post first. Current status: ${asset.status}`);
   }
   if (!asset.character_id) throw new Error("Asset is missing character lineage.");
   if ((getSetting(db, "identityEnforcementMode") ?? "shadow") === "enforced" && asset.identity_gate_status !== "passed") {
@@ -159,13 +159,23 @@ export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runSer
 }
 
 export function reviewDraft(db: AppDatabase, runService: RunService, draftId: string, status: string, reason?: string) {
+  const current = getDraft(db, draftId);
+  if (!current) throw new Error(`Draft not found: ${draftId}`);
+  const allowed: Record<string, string[]> = {
+    needs_review: ["approved", "changes_requested", "rejected"],
+    changes_requested: ["needs_review", "rejected"],
+    approved: ["changes_requested"], exported: ["changes_requested"]
+  };
+  if (!allowed[current.status]?.includes(status)) throw new Error("This post changed. Refresh before deciding.");
+  if (status === "changes_requested" && !reason?.trim()) throw new Error("Describe the changes requested.");
   const draft = updateDraftStatus(db, draftId, status);
   if (["approved", "exported"].includes(status)) {
     db.prepare("update drafts set voice_gate_status = 'human_approved', updated_at = ? where id = ?").run(new Date().toISOString(), draftId);
   }
   if (draft.run_id) {
     runService.recordRunDecision(draft.run_id, `draft.${status}`, reason ?? "Manual draft review action.");
-    runService.appendRunEvent(draft.run_id, status === "rejected" ? "human.rejected" : "human.approved", `Draft marked ${status}.`, { draftId, status });
+    runService.appendRunEvent(draft.run_id, status === "rejected" ? "human.rejected" : status === "approved" ? "human.approved" : "review.required", `Draft marked ${status}.`, { draftId, status });
+    runService.updateRunStatus(draft.run_id, status === "approved" || status === "rejected" ? "completed" : "needs_review");
   }
   return getDraft(db, draftId)!;
 }
@@ -244,10 +254,11 @@ export async function generateAndReviewDraftVoice(db: AppDatabase, config: ApiCo
 export function exportDraftPackage(db: AppDatabase, config: ApiConfig, runService: RunService, draftId: string) {
   const draft = getDraft(db, draftId);
   if (!draft) throw new Error(`Draft not found: ${draftId}`);
+  if (draft.status !== "approved") throw new Error("Approve this version before exporting.");
   const asset = draft.asset_id ? getAsset(db, draft.asset_id) : undefined;
   if (!asset?.file_path) throw new Error("Draft asset file is missing.");
   const variants = listPlatformVariants(db, draft.id);
-  const exportDir = join(config.dataDir, "exports", `${safeSegment(draft.title)}-${draft.id.replace("draft_", "").slice(0, 8)}`);
+  const exportDir = join(config.dataDir, "exports", `${safeSegment(draft.title)}-${draft.id.replace("draft_", "").slice(0, 8)}-v${(draft.packages?.length ?? 0) + 1}`);
   mkdirSync(exportDir, { recursive: true });
 
   const files: string[] = [];
@@ -291,12 +302,18 @@ export function markDraftPublished(
     if (draft.asset?.identity_gate_status !== "passed") throw new Error("Draft asset has not passed the Identity Pack gate.");
     if (!['human_approved', 'passed'].includes(draft.voice_gate_status)) throw new Error("Draft voice requires human approval before publishing.");
   }
+  if (draft.status !== "exported" || !draft.packages?.length) throw new Error("Export the approved post before recording it live.");
+  if (input.status && input.status !== "published") throw new Error("Only live posts belong in the publication history.");
+  if (!draft.variants?.some(variant => variant.platform === input.platform)) throw new Error("Select a platform in this post.");
+  if (input.liveUrl && !/^https?:\/\//i.test(input.liveUrl)) throw new Error("Enter an http or https link.");
+  const published = input.publishedAt ? new Date(input.publishedAt) : new Date();
+  if (!Number.isFinite(published.getTime()) || published.getTime() > Date.now()) throw new Error("Enter the actual publication time.");
   const event = insertPublishingEvent(db, {
     draftId,
     platform: input.platform,
     status: input.status ?? "published",
     liveUrl: input.liveUrl ?? null,
-    publishedAt: input.publishedAt ?? new Date().toISOString(),
+    publishedAt: published.toISOString(),
     notes: input.notes ?? null
   });
   if ((input.status ?? "published") === "published") {

@@ -60,6 +60,7 @@ describe("VAS Life Engine", () => {
       photography_profile_id: "photography_profile_vas_canon_5d_editorial_v1",
       compiler_version: "life-prompt-v2-photography"
     });
+    expect(booking.json().brief.photography_profile_id).toEqual(booking.json().recipe.photography_profile_id);
     expect(booking.json().recipe.final_prompt).toContain("Canon EOS 5D Mark IV");
 
     const completed = await app.inject({ method: "POST", url: `/api/experiences/${experience.id}/complete`, payload: { undocumented: true } });
@@ -68,6 +69,10 @@ describe("VAS Life Engine", () => {
     expect(completed.json().detail.memories.length).toBeGreaterThanOrEqual(2);
     expect(completed.json().emotion.primary).toBe("contentment");
 
+    const reopen = await app.inject({ method: "POST", url: `/api/experiences/${experience.id}/review`, payload: { decision: "approved" } });
+    expect(reopen.statusCode).toBeGreaterThanOrEqual(400);
+    const repeatBooking = await app.inject({method:"POST",url:`/api/experience-scenes/${sceneId}/create-booking`});
+    expect(repeatBooking.statusCode).toBeGreaterThanOrEqual(400);
     const repeated = await app.inject({ method: "POST", url: `/api/experiences/${experience.id}/complete`, payload: { undocumented: true } });
     expect(repeated.statusCode).toBe(201);
     expect(repeated.json().idempotent).toBe(true);

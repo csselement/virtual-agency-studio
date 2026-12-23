@@ -1,3 +1,7 @@
+import { AgencyShell as AppShell, Today as HeartbeatDashboard } from "./AgencyShell";
+import { Booking as PromptStudioPage } from "./Booking";
+import { Review as DraftReviewDesk, Publishing as CalendarLedgerPage } from "./Review";
+import type { Board } from "./board";
 import { Fragment, useEffect, useId, useMemo, useState } from "react";
 import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from "react";
 import {
@@ -323,6 +327,9 @@ interface ActivityCandidate {
 }
 
 interface ContentBrief {
+  photography_profile_id?: string | null;
+  character_id?: string;
+  created_at?: string;
   id: string;
   activity_candidate_id: string | null;
   goal: string | null;
@@ -335,6 +342,8 @@ interface ContentBrief {
 }
 
 interface PromptRecipe {
+  photography_profile_id?: string | null;
+  experience_scene_id?: string | null;
   id: string;
   character_id?: string;
   run_id?: string | null;
@@ -474,6 +483,9 @@ interface IdentityProposal {
 }
 
 interface Draft {
+  revisionNote?: string | null;
+  voice_gate_status?: string;
+  updated_at?: string;
   id: string;
   character_id: string;
   run_id: string | null;
@@ -514,6 +526,7 @@ interface AutomationStatus {
 }
 
 interface AppData {
+  board?: Board;
   health: ApiHealth | null;
   characters: CharacterSummary[];
   runs: RunSummary[];
@@ -791,22 +804,28 @@ function nextAction(run: RunSummary) {
 }
 
 function usePath() {
-  const [path, setPath] = useState(window.location.pathname);
+  const [url, setUrl] = useState(window.location.pathname + window.location.search);
+  const path = url.split("?")[0];
 
   useEffect(() => {
-    const onPopState = () => setPath(window.location.pathname);
+    const onPopState = () => {
+      setUrl(window.location.pathname + window.location.search);
+      requestAnimationFrame(() => window.scrollTo(0, history.state?.scrollY ?? 0));
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
   const navigate = (nextPath: string) => {
-    window.history.pushState({}, "", nextPath);
-    setPath(window.location.pathname);
+    window.history.replaceState({...history.state, scrollY:window.scrollY}, "");
+    window.history.pushState({agency:true}, "", nextPath);
+    window.dispatchEvent(new Event("agency:refresh"));
+    setUrl(window.location.pathname + window.location.search);
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     window.requestAnimationFrame(() => document.getElementById("workspace")?.focus({ preventScroll: true }));
   };
 
-  return { path, navigate };
+  return { path, navigate, url };
 }
 
 function searchParamsFrom(search?: string) {
@@ -876,9 +895,12 @@ function useAppData() {
 
   useEffect(() => {
     let active = true;
+    let requestId = 0;
     let timeoutId: number | undefined;
 
     async function load() {
+      window.clearTimeout(timeoutId);
+      const id = ++requestId;
       try {
         const [healthResponse, charactersResponse, runsResponse, automationResponse, workflowResponse] = await Promise.all([
           fetch(`${apiBaseUrl()}/health`),
@@ -897,35 +919,37 @@ function useAppData() {
           charactersResponse.json() as Promise<{ characters: CharacterSummary[] }>,
           runsResponse.json() as Promise<{ runs: RunSummary[] }>,
           automationResponse.json() as Promise<{ status: AutomationStatus }>,
-          workflowResponse.json() as Promise<{ stages: WorkflowStageSummary[] }>
+          workflowResponse.json() as Promise<{ stages: WorkflowStageSummary[]; board:Board }>
         ]);
 
-        if (active) {
+        if (active && id === requestId) {
           setData({
             health,
             characters: charactersPayload.characters,
             runs: runsPayload.runs,
             automationStatus: automationPayload.status,
-            workflowSummary: workflowPayload.stages
+            workflowSummary: workflowPayload.stages, board:workflowPayload.board
           });
           setError(null);
           setLoading(false);
         }
       } catch (caught) {
-        if (active) {
+        if (active && id === requestId) {
           setError(caught instanceof Error ? caught.message : "Unable to load agency desk.");
           setLoading(false);
         }
       } finally {
-        if (active) {
+        if (active && id === requestId) {
           timeoutId = window.setTimeout(load, 5000);
         }
       }
     }
 
+    window.addEventListener("agency:refresh", load);
     void load();
 
     return () => {
+      window.removeEventListener("agency:refresh", load);
       active = false;
       if (timeoutId) {
         window.clearTimeout(timeoutId);
@@ -2705,7 +2729,7 @@ export function buildReviewDecisionPackets({
     });
 
   const socialPackets = drafts
-    .filter((draft) => ["needs_review", "approved", "exported"].includes(draft.status))
+    .filter((draft) => ["needs_review", "changes_requested", "approved", "exported"].includes(draft.status))
     .filter((draft) => !(draft.publishingEvents ?? []).some((event) => event.status === "published" || event.published_at))
     .map<ReviewDecisionPacket>((draft) => {
       const variant = draft.variants?.[0] ?? null;
@@ -2739,6 +2763,12 @@ export function buildReviewDecisionPackets({
       };
     });
 
+  for (const person of characters) {
+    if (hasCharacterDetail(person)) for (const proposal of person.identityProposals) {
+      if (proposal.run_id) representedRunIds.add(proposal.run_id);
+      if (proposal.source_run_id) representedRunIds.add(proposal.source_run_id);
+    }
+  }
   const careerPackets = characters.flatMap<ReviewDecisionPacket>((character) => {
     if (!hasCharacterDetail(character)) return [];
     return character.identityProposals
@@ -2824,58 +2854,6 @@ export function buildReviewDecisionPackets({
     const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
     return bTime - aTime;
   });
-}
-
-function nextWorkflowStage(stageId: WorkflowStageId) {
-  const index = workflowStageModel.findIndex((stage) => stage.id === stageId);
-  return workflowStageModel[index + 1] ?? workflowStageModel[0];
-}
-
-function StageHandoff({
-  data,
-  stageId,
-  navigate
-}: {
-  data: AppData;
-  stageId: WorkflowStageId;
-  navigate: (path: string) => void;
-}) {
-  const stage = getWorkflowStage(data, stageId);
-  const nextStage = nextWorkflowStage(stageId);
-  if (!stage) return null;
-  const currentStatus = "status" in stage ? stage.status : "ready";
-  const currentDetail = "detail" in stage ? stage.detail : "Ready";
-  const primaryActionPath = "primaryActionPath" in stage ? stage.primaryActionPath : stage.path;
-  const primaryActionLabel = "primaryActionLabel" in stage ? stage.primaryActionLabel : `Open ${stage.label}`;
-  const presentation = agencyFacingStagePresentation(stageId, currentDetail, primaryActionLabel, primaryActionPath);
-  const primaryActionIsCurrentPage = presentation.primaryActionPath === window.location.pathname;
-  return (
-    <section className={`stage-handoff stage-handoff-${currentStatus}`} aria-label={`${stage.label} workflow handoff`}>
-      <div>
-        <span>{primaryActionIsCurrentPage ? "Stage status" : "Current stage"}</span>
-        {!primaryActionIsCurrentPage && <strong>{stage.label}</strong>}
-        <p>{presentation.detail}</p>
-      </div>
-      <div>
-        <span>Next</span>
-        <strong>{nextStage?.label ?? "Heartbeat"}</strong>
-        <p>{nextStage?.detail ?? "Return to the command center"}</p>
-      </div>
-      <div className="stage-handoff-actions">
-        <em>{currentStatus}</em>
-        {!primaryActionIsCurrentPage && (
-          <button className="primary-action" type="button" onClick={() => navigate(presentation.primaryActionPath)}>
-            {presentation.primaryActionLabel}
-          </button>
-        )}
-        {nextStage && nextStage.path !== presentation.primaryActionPath && (
-          <button type="button" onClick={() => navigate(nextStage.path)}>
-            Continue
-          </button>
-        )}
-      </div>
-    </section>
-  );
 }
 
 function runQuery(status = "all", type = "all") {
@@ -2998,289 +2976,6 @@ async function patchJson<T>(path: string, body: unknown): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function AppShell({
-  children,
-  data,
-  error,
-  path,
-  navigate
-}: {
-  children: ReactNode;
-  data: AppData;
-  error: string | null;
-  path: string;
-  navigate: (path: string) => void;
-}) {
-  const apiStatusLabel = data.health?.ok ? "Studio Ops online" : error ? "Studio Ops offline" : "Checking Studio Ops";
-  const handleInternalLink = (event: MouseEvent<HTMLAnchorElement>, nextPath: string) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    navigate(nextPath);
-  };
-
-  useEffect(() => {
-    const frameId = window.requestAnimationFrame(() => {
-      const activeNavItem = document.querySelector(".nav-list a[aria-current='page']");
-      const inline = window.matchMedia("(max-width: 900px)").matches ? "start" : "nearest";
-      activeNavItem?.scrollIntoView({ block: "nearest", inline });
-    });
-    return () => window.cancelAnimationFrame(frameId);
-  }, [path]);
-
-  return (
-    <div className="app-shell">
-      <a className="skip-link" href="#workspace">
-        Skip to workspace
-      </a>
-      <aside className="sidebar" aria-label="Primary navigation">
-        <a className="brand" href="/" onClick={(event) => handleInternalLink(event, "/")} aria-label="Virtual Agency Studio home">
-          <div className="brand-mark" aria-hidden="true" />
-          <div className="brand-copy">
-            <strong>Virtual Agency Studio</strong>
-            <span>Virtual talent agency</span>
-          </div>
-        </a>
-
-        <div className="rail-section-label">Agency</div>
-        <nav className="nav-list">
-          {navItems.map((item) => {
-            const active = workModeActive(path, item.id);
-            const badge =
-              item.id === "review" && data.automationStatus?.runsNeedingReview.length
-                ? data.automationStatus.runsNeedingReview.length
-                : null;
-            return (
-              <a
-                aria-current={active ? "page" : undefined}
-                className={active ? "active" : ""}
-                href={item.path}
-                key={item.label}
-                onClick={(event) => handleInternalLink(event, item.path)}
-              >
-                <SystemIcon icon={item.icon} weight={active ? "bold" : "regular"} />
-                <span className="nav-copy">
-                  <strong>{item.label}</strong>
-                  <small>{item.detail}</small>
-                </span>
-                {badge ? <span className="nav-badge">{badge}</span> : null}
-              </a>
-            );
-          })}
-        </nav>
-
-        <div className="rail-footer">
-          <span className="operator-mark">VA</span>
-          <span>Agency Director</span>
-          <strong>Director</strong>
-        </div>
-        <div className="rail-system">
-          <span>Studio Ops</span>
-          <strong><Command aria-hidden="true" size={14} weight="regular" /> Health <i aria-hidden="true" /></strong>
-        </div>
-      </aside>
-
-      <main className="workspace" id="workspace" tabIndex={-1}>
-        <div className="workspace-chrome">
-          <div className="workspace-status-strip" aria-label="Studio Ops health">
-            <span><Circle aria-hidden="true" size={7} weight="fill" />Studio Ops Health</span>
-          </div>
-          <div className="workspace-clock">
-            <strong>{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</strong>
-            <span>{new Date().toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}</span>
-          </div>
-          <div className={data.health?.ok ? "health online" : "health"} aria-label={apiStatusLabel}>
-            <span aria-hidden="true" />
-          </div>
-        </div>
-        <nav className="studio-flow" aria-label="Agency workflow">
-          {workModeSteps.map((step, index) => {
-            const active = workModeActive(path, step.id);
-            const summary = stageSummaryForMode(data, step.id);
-            const StepIcon = step.icon;
-            return (
-              <a
-                aria-current={active ? "step" : undefined}
-                className={active ? "active" : ""}
-                href={step.path}
-                key={step.label}
-                onClick={(event) => handleInternalLink(event, step.path)}
-              >
-                <span className="flow-mark">
-                  <StepIcon aria-hidden={true} size={18} weight={active ? "bold" : "regular"} />
-                  <em>{String(index + 1).padStart(2, "0")}</em>
-                </span>
-                <strong>{step.label}</strong>
-                <small>{summary ? `${summary.count} · ${summary.status}` : step.detail}</small>
-              </a>
-            );
-          })}
-        </nav>
-        {children}
-      </main>
-    </div>
-  );
-}
-
-function HeartbeatDashboard({
-  data,
-  loading,
-  error,
-  navigate
-}: {
-  data: AppData;
-  loading: boolean;
-  error: string | null;
-  navigate: (path: string) => void;
-}) {
-  const desk = buildDirectorDeskModel(data, error);
-
-  return (
-    <>
-      <header className="topbar page-heading">
-        <div>
-          <span className="eyebrow">Studio</span>
-          <h1>Director's Desk</h1>
-        </div>
-      </header>
-
-      {loading && <div className="notice">Loading agency desk.</div>}
-      {error && <div className="notice error">{error}</div>}
-
-      <section className="priority-board command-router director-priority-board" aria-label="Today in Virtual Agency Studio">
-        <article className="review-command today-router director-decisions">
-          <span>Today's Decisions</span>
-          {desk.todayDecisions.length === 0 ? (
-            <EmptyState
-              title="The desk is clear."
-              body="No talent, publishing, or audience decisions need attention right now. Scout a New Face, open Roster, or prepare a Booking when you want to create new work."
-            />
-          ) : (
-            <div className="director-decision-list">
-              {desk.todayDecisions.map((decision) => (
-                <button className="director-decision-row" key={decision.id} type="button" onClick={() => navigate(decision.path)}>
-                  <strong>{decision.count}</strong>
-                  <span>
-                    <b>{decision.title}</b>
-                    <small>{decision.detail}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="review-command-actions">
-            <button className="primary-action" type="button" onClick={() => navigate(desk.primaryAction.path)}>
-              {desk.primaryAction.label}
-            </button>
-          </div>
-        </article>
-
-        <article className="settings-preview director-watch">
-          <div className="section-heading">
-            <h2>Star Watch</h2>
-            <button type="button" onClick={() => navigate("/talent")}>Open Roster</button>
-          </div>
-          <DirectorDeskList
-            items={desk.starWatch}
-            emptyTitle="No stars yet."
-            emptyBody="Publish work and log audience response to see which talent earns more agency attention."
-            navigate={navigate}
-          />
-        </article>
-      </section>
-
-      <section className="command-detail-grid director-desk-grid">
-        <article className="machine-room director-bookings">
-          <div className="section-heading">
-            <h2>Today's Bookings</h2>
-            <button type="button" onClick={() => navigate("/prompt-studio")}>Open Bookings</button>
-          </div>
-          <DirectorDeskList
-            items={desk.todaysBookings}
-            emptyTitle="No bookings are active today."
-            emptyBody="Prepare a booking idea or start production from a creative treatment when a talent is ready for the next assignment."
-            navigate={navigate}
-          />
-        </article>
-
-        <div className="command-side-stack">
-          <article className="settings-preview director-audience">
-            <div className="section-heading">
-              <h2>Audience Signals</h2>
-              <button type="button" onClick={() => navigate("/insights")}>Open Audience</button>
-            </div>
-            <DirectorDeskList
-              items={desk.audienceSignals}
-              emptyTitle="No audience signal is waiting."
-              emptyBody="Publish work and log audience response to learn what the public responds to."
-              navigate={navigate}
-            />
-          </article>
-
-          <article className="settings-preview director-publishing">
-            <div className="section-heading">
-              <h2>Publishing Follow-up</h2>
-              <button type="button" onClick={() => navigate("/calendar")}>Open Publishing</button>
-            </div>
-            <DirectorDeskList
-              items={desk.publishingFollowUp}
-              emptyTitle="No publishing follow-up."
-              emptyBody="Approved packages and live posts will appear here when they need placement or response."
-              navigate={navigate}
-            />
-          </article>
-
-          <details className="studio-ops-health">
-            <summary>
-              <span>{desk.studioOpsHealth.summary}</span>
-              <strong>{desk.studioOpsHealth.activeProductions ? `${desk.studioOpsHealth.activeProductions} active` : "Details"}</strong>
-            </summary>
-            <p>{desk.studioOpsHealth.detail}</p>
-            <dl>
-              <div><dt>API</dt><dd>{desk.studioOpsHealth.apiStatus}</dd></div>
-              <div><dt>Production setup</dt><dd>{desk.studioOpsHealth.engineStatus}</dd></div>
-              <div><dt>Schedule</dt><dd>{desk.studioOpsHealth.schedulerState}</dd></div>
-              <div><dt>Failed production</dt><dd>{pluralize(desk.studioOpsHealth.failedProductions, "item")}</dd></div>
-            </dl>
-            <button type="button" onClick={() => navigate("/settings")}>Open Studio Ops</button>
-          </details>
-        </div>
-      </section>
-    </>
-  );
-}
-
-function DirectorDeskList({
-  items,
-  emptyTitle,
-  emptyBody,
-  navigate
-}: {
-  items: DirectorDeskItem[];
-  emptyTitle: string;
-  emptyBody: string;
-  navigate: (path: string) => void;
-}) {
-  if (items.length === 0) {
-    return <EmptyState title={emptyTitle} body={emptyBody} />;
-  }
-
-  return (
-    <div className="director-section-list">
-      {items.map((item) => (
-        <button className="director-section-row" key={item.id} type="button" onClick={() => navigate(item.path)}>
-          <span>
-            <strong>{item.title}</strong>
-            <small>{item.detail}</small>
-          </span>
-          <em>{item.count !== undefined ? item.count : item.actionLabel}</em>
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function CreateModePage({
   data,
   loading,
@@ -3292,7 +2987,7 @@ function CreateModePage({
   error: string | null;
   navigate: (path: string) => void;
 }) {
-  const [selectedCharacterId, setSelectedCharacterId] = useState("");
+  const [selectedCharacterId, setSelectedCharacterId] = useState(() => readCharacterRouteState().selected);
   const [localCharacter, setLocalCharacter] = useState<CharacterDetail | null>(null);
   const [scoutingProfiles, setScoutingProfiles] = useState<Map<string, CharacterDetail>>(() => new Map());
   const [localBirthRun, setLocalBirthRun] = useState<RunSummary | null>(null);
@@ -3514,7 +3209,7 @@ function CreateModePage({
       {error && <div className="notice error">{error}</div>}
       {formError && <div className="notice error">{formError}</div>}
       {message && <div className="notice">{message}</div>}
-      <StageHandoff data={data} stageId="birth" navigate={navigate} />
+
 
       <section className="scouting-command" aria-label="Scouting overview">
         <article>
@@ -4357,52 +4052,22 @@ function CharactersPage({
       <header className="topbar page-heading">
         <div>
           <span className="eyebrow">Represented talent</span>
-          <h1>Roster</h1>
+          <h1>Talent</h1>
         </div>
       </header>
 
       {loading && <div className="notice">Loading roster.</div>}
       {error && <div className="notice error">{error}</div>}
-      <StageHandoff data={data} stageId="birth" navigate={navigate} />
 
-      <section className="roster-command roster-command--casting" aria-label="Talent roster command">
-        <article>
-          <span>Represented</span>
-          <strong>{data.characters.length}</strong>
-          <p>talent</p>
-        </article>
-        <article>
-          <span>Push list</span>
-          <strong>{pushTalentCount}</strong>
-          <p>rising or core</p>
-        </article>
-        <article>
-          <span>Decisions</span>
-          <strong>{reviewRunCount}</strong>
-          <p>{activeRunCount ? `${activeRunCount} active bookings` : "no active bookings"}</p>
-        </article>
-        <label className="roster-search">
-          <span>Search</span>
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, stage, positioning" />
-        </label>
-      </section>
 
-      <section className="character-status-lanes roster-lane-filter" aria-label="Roster lanes">
-        {[{ id: "all" as const, label: "All", detail: "full agency roster", talent: data.characters }, ...rosterLanes].map((lane) => (
-          <button
-            aria-pressed={laneFilter === lane.id}
-            className={laneFilter === lane.id ? "active" : ""}
-            key={lane.id}
-            type="button"
-            onClick={() => setLaneFilter(lane.id)}
-          >
-            <span>{lane.label}</span>
-            <strong>{lane.talent.length}</strong>
-            <small>{"detail" in lane ? lane.detail : "all represented talent"}</small>
-          </button>
-        ))}
-      </section>
-
+      <div className="va-toolbar">
+        <input aria-label="Search talent" type="search" placeholder="Search talent" value={query} onChange={e=>setQuery(e.target.value)} />
+        <select aria-label="Filter talent" value={laneFilter} onChange={e=>setLaneFilter(e.target.value as typeof laneFilter)}>
+          <option value="all">All talent ({data.characters.length})</option>
+          {rosterLanes.map(lane=><option key={lane.id} value={lane.id}>{lane.label} ({lane.talent.length})</option>)}
+        </select>
+        <button className="va-primary" onClick={()=>navigate("/create")}>Add talent</button>
+      </div>
       <section className="character-layout">
         <article className="machine-room casting-roster">
           <div className="section-heading">
@@ -4741,14 +4406,14 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
     ? "Review Career Direction"
     : careerSummary.stage === "new_face"
       ? "Approve New Face"
-      : "Book Next Work";
+      : "New booking";
   const profilePrimaryAction = () => {
     if (pendingProposals) {
       document.getElementById("director-approvals")?.scrollIntoView({ block: "start" });
     } else if (careerSummary.stage === "new_face") {
       void startBirthRun();
     } else {
-      navigate("/prompt-studio");
+      navigate(`/prompt-studio?characterId=${characterId}`);
     }
   };
   const identityStats = [
@@ -4781,7 +4446,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
 
       {error && <div className="notice error">{error}</div>}
       {message && <div className="notice">{message}</div>}
-      <StageHandoff data={data} stageId={pendingProposals ? "feedback" : "birth"} navigate={navigate} />
+
 
       <section className="character-dossier-shell" aria-label="Talent profile">
         <aside className="model-dossier-panel">
@@ -4796,8 +4461,8 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             )}
           </div>
           <div className="button-stack">
-            <button className="primary-action" type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Open Life</button>
-            <button type="button" onClick={() => navigate("/insights")}>Open Audience Response</button>
+            <button className="primary-action" type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Life</button>
+            <button type="button" onClick={() => navigate("/insights")}>Audience</button>
             <button type="button" onClick={() => navigate(latestRun ? `/runs/${latestRun.id}` : "/runs")}>Production Logs</button>
           </div>
           <div className="identity-stat-grid dossier-stat-grid">
@@ -4833,8 +4498,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
               <p>{careerSummary.latestAudienceSignal}</p>
               <div className="button-stack">
                 <button className="primary-action" type="button" onClick={profilePrimaryAction}>{profilePrimaryActionLabel}</button>
-                <button type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Open Life</button>
-                <button type="button" onClick={() => navigate("/prompt-studio")}>Open Bookings</button>
+
               </div>
             </article>
           </section>
@@ -5360,408 +5024,13 @@ function EntryList({ entries }: { entries: Array<{ id: string; title: string; bo
   );
 }
 
-function PromptStudioPage({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {
-  const initialRoute = useMemo(() => readPromptRouteState(), []);
-  const [characterId, setCharacterId] = useState(initialRoute.characterId || data.characters[0]?.id || "");
-  const [candidates, setCandidates] = useState<ActivityCandidate[]>([]);
-  const [selectedCandidateId, setSelectedCandidateId] = useState("");
-  const [briefs, setBriefs] = useState<ContentBrief[]>([]);
-  const [selectedBriefId, setSelectedBriefId] = useState(initialRoute.briefId);
-  const [platform, setPlatform] = useState("Instagram");
-  const [scene, setScene] = useState("A quiet studio reset with tactile props and visible process notes.");
-  const [goal, setGoal] = useState("Show a daily ritual while preserving synthetic identity transparency.");
-  const [contentPillar, setContentPillar] = useState("process");
-  const [audienceHypothesis, setAudienceHypothesis] = useState("This booking tests whether the audience responds to quiet ritual/process content.");
-  const [recipe, setRecipe] = useState<PromptRecipe | null>(null);
-  const [startingProduction, setStartingProduction] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const selectedCharacter = data.characters.find((character) => character.id === characterId) ?? data.characters[0] ?? null;
-  const selectedCandidate = candidates.find((candidate) => candidate.id === selectedCandidateId) ?? candidates[0] ?? null;
-  const selectedBrief = briefs.find((brief) => brief.id === selectedBriefId) ?? briefs[0] ?? null;
-  const selectedCandidateExplicit = candidates.find((candidate) => candidate.id === selectedCandidateId) ?? null;
-  const isRoutedLifeBooking = Boolean(initialRoute.recipeId && selectedBrief && !selectedBrief.activity_candidate_id);
-  const bookingModel = selectedCharacter ? buildBookingDeskModel({
-    character: selectedCharacter,
-    candidate: isRoutedLifeBooking ? null : selectedBrief ? selectedCandidateExplicit : selectedCandidate,
-    brief: selectedBrief,
-    recipe,
-    platform
-  }) : null;
-  const conceptStats = [
-    { label: "Booking Ideas", value: candidates.length, detail: selectedCandidate?.status ?? "None" },
-    { label: "Shoot Briefs", value: briefs.length, detail: selectedBrief?.platform_targets ?? platform },
-    { label: "Treatment", value: recipe ? "Ready" : "None", detail: recipe ? "Production ready" : "Prepare" },
-    { label: "Platform", value: bookingModel?.platform ?? platform, detail: platform === "Instagram" ? "4:5 frame" : "9:16 frame" }
-  ];
-  const canCreateBrief = Boolean(characterId && selectedCandidateId);
-  const canComposeRecipe = Boolean(characterId && selectedBriefId);
-  const productionPath = bookingModel?.productionPath ?? `/assets?characterId=${encodeURIComponent(characterId)}&status=raw_generation`;
-  const selectedBriefSource = selectedBrief?.activity_candidate_id
-    ? candidates.find((candidate) => candidate.id === selectedBrief.activity_candidate_id)
-    : null;
-  const recipeScene = treatmentScene(recipe);
-  const planningSteps = [
-    {
-      number: "01",
-      title: "Choose booking idea",
-      state: isRoutedLifeBooking ? "Life scene" : selectedCandidateExplicit ? "Selected" : candidates.length ? "Pick one" : "Needed",
-      body: isRoutedLifeBooking
-        ? selectedBrief.visual_direction ?? "Approved Life scene"
-        : selectedCandidateExplicit
-        ? `${selectedCandidateExplicit.title}: ${selectedCandidateExplicit.visual_motif ?? selectedCandidateExplicit.body}`
-        : "Propose booking ideas, then choose the one that should become a shoot."
-    },
-    {
-      number: "02",
-      title: "Create shoot brief",
-      state: selectedBrief ? "Brief ready" : "Needed",
-      body: selectedBrief
-        ? `${selectedBrief.platform_targets ?? platform} · ${selectedBrief.visual_direction ?? "No visual direction"}`
-        : "The shoot brief locks the selected booking idea into platform, goal, visual direction, and caption angle."
-    },
-    {
-      number: "03",
-      title: "Prepare creative treatment",
-      state: recipe ? "Treatment ready" : "Needed",
-      body: recipe
-        ? compactInlineText(recipeScene || recipe.final_prompt || "", 110)
-        : "The creative treatment assembles identity rules, appearance, selected brief, and production settings."
-    }
-  ];
-
-  function applyCandidateToComposer(candidate: ActivityCandidate) {
-    const nextPlatform = candidate.platform_fit?.split(",")[0]?.trim() || platform;
-    setPlatform(nextPlatform);
-    setScene(`${candidate.title}: ${candidate.body}${candidate.location_fiction ? ` Location: ${candidate.location_fiction}.` : ""}${candidate.visual_motif ? ` Visual motif: ${candidate.visual_motif}.` : ""}`);
-    setGoal(`Turn ${candidate.title.toLowerCase()} into an audience-facing ${nextPlatform} post that stays faithful to ${selectedCharacter?.name ?? "the character"}.`);
-    setContentPillar(candidate.activity_type ?? "process");
-    if (selectedCharacter) {
-      setAudienceHypothesis(deriveAudienceHypothesis(selectedCharacter, candidate, null, nextPlatform));
-    }
-    setRecipe(null);
-  }
-
-  function selectBriefForRecipe(brief: ContentBrief) {
-    setSelectedBriefId(brief.id);
-    setPlatform(brief.platform_targets ?? platform);
-    setScene(brief.visual_direction ?? scene);
-    setGoal(brief.goal ?? goal);
-    setContentPillar(brief.content_pillar ?? contentPillar);
-    if (selectedCharacter) {
-      const sourceCandidate = brief.activity_candidate_id ? candidates.find((candidate) => candidate.id === brief.activity_candidate_id) : selectedCandidate;
-      setAudienceHypothesis(deriveAudienceHypothesis(selectedCharacter, sourceCandidate, brief, brief.platform_targets ?? platform));
-    }
-    setRecipe(null);
-    setMessage("Shoot brief selected for creative treatment.");
-  }
-
-  useEffect(() => {
-    if (!characterId && data.characters[0]) setCharacterId(data.characters[0].id);
-  }, [characterId, data.characters]);
-
-  async function refreshPlanning(nextCharacterId = characterId) {
-    if (!nextCharacterId) return;
-    const [candidateResponse, briefResponse, recipeResponse] = await Promise.all([
-      fetch(`${apiBaseUrl()}/api/activity-candidates?characterId=${nextCharacterId}`),
-      fetch(`${apiBaseUrl()}/api/content-briefs?characterId=${nextCharacterId}`),
-      fetch(`${apiBaseUrl()}/api/prompt-recipes?characterId=${nextCharacterId}`)
-    ]);
-    const candidatePayload = (await candidateResponse.json()) as { candidates: ActivityCandidate[] };
-    const briefPayload = (await briefResponse.json()) as { briefs: ContentBrief[] };
-    const recipePayload = (await recipeResponse.json()) as { recipes: PromptRecipe[] };
-    setCandidates(candidatePayload.candidates);
-    setBriefs(briefPayload.briefs);
-    const routedBrief = briefPayload.briefs.find((item) => item.id === initialRoute.briefId);
-    if (routedBrief) {
-      setSelectedBriefId(routedBrief.id);
-      setSelectedCandidateId(routedBrief.activity_candidate_id ?? "");
-      setPlatform(routedBrief.platform_targets ?? "Instagram");
-      setScene(routedBrief.visual_direction ?? "");
-      setGoal(routedBrief.goal ?? "");
-      setContentPillar(routedBrief.content_pillar ?? "experience");
-      if (selectedCharacter) setAudienceHypothesis(deriveAudienceHypothesis(selectedCharacter, null, routedBrief, routedBrief.platform_targets ?? "Instagram"));
-    } else {
-      setSelectedCandidateId(candidatePayload.candidates.find((item) => item.status === "selected")?.id ?? candidatePayload.candidates[0]?.id ?? "");
-      setSelectedBriefId(briefPayload.briefs[0]?.id ?? "");
-    }
-    const routedRecipe = recipePayload.recipes.find((item) => item.id === initialRoute.recipeId);
-    if (routedRecipe) {
-      setRecipe(routedRecipe);
-      setMessage("Life booking loaded with its compiled identity and continuity lineage.");
-    } else setRecipe(null);
-  }
-
-  useEffect(() => {
-    refreshPlanning().catch(() => undefined);
-  }, [characterId]);
-
-  useEffect(() => {
-    if (!initialRoute.briefId) return;
-    const routedBrief = briefs.find((item) => item.id === initialRoute.briefId);
-    if (!routedBrief) return;
-    setSelectedBriefId(routedBrief.id);
-    setSelectedCandidateId(routedBrief.activity_candidate_id ?? "");
-    setPlatform(routedBrief.platform_targets ?? "Instagram");
-    setScene(routedBrief.visual_direction ?? "");
-    setGoal(routedBrief.goal ?? "");
-    setContentPillar(routedBrief.content_pillar ?? "experience");
-    if (selectedCharacter) {
-      setAudienceHypothesis(deriveAudienceHypothesis(
-        selectedCharacter,
-        null,
-        routedBrief,
-        routedBrief.platform_targets ?? "Instagram"
-      ));
-    }
-  }, [briefs, initialRoute.briefId, selectedCharacter?.id]);
-
-  async function generateActivities() {
-    setError(null); setMessage(null);
-    try {
-      const payload = await postJson<{ run: RunSummary; candidates: ActivityCandidate[] }>(`/api/characters/${characterId}/activity-runs`, {});
-      setCandidates(payload.candidates);
-      setSelectedCandidateId(payload.candidates[0]?.id ?? "");
-      if (payload.candidates[0]) applyCandidateToComposer(payload.candidates[0]);
-      setMessage("Booking ideas proposed.");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to propose booking ideas.");
-    }
-  }
-
-  async function selectActivity(candidateId: string) {
-    const candidate = candidates.find((item) => item.id === candidateId);
-    if (candidate) applyCandidateToComposer(candidate);
-    await postJson(`/api/activity-candidates/${candidateId}/select`, { status: "selected" });
-    await refreshPlanning();
-    setSelectedCandidateId(candidateId);
-    setSelectedBriefId("");
-    setMessage("Booking idea selected. Create a shoot brief next.");
-  }
-
-  async function createBrief() {
-    setError(null); setMessage(null);
-    try {
-      const candidate = candidates.find((item) => item.id === selectedCandidateId);
-      const payload = await postJson<{ brief: ContentBrief }>("/api/content-briefs", {
-        characterId,
-        activityCandidateId: selectedCandidateId || null,
-        goal,
-        platformTargets: platform,
-        contentPillar,
-        visualDirection: candidate?.visual_motif ?? scene,
-        captionAngle: `Process-aware caption for ${candidate?.title ?? "the selected booking"}.`,
-        disclosureFlags: "synthetic media disclosure",
-        desiredOutputs: `Audience hypothesis: ${audienceHypothesis}\nImage prompt and caption variants`
-      });
-      await refreshPlanning();
-      setSelectedBriefId(payload.brief.id);
-      setRecipe(null);
-      setMessage("Shoot brief created from the selected booking idea. Prepare the creative treatment next.");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to create brief.");
-    }
-  }
-
-  async function composePrompt() {
-    setError(null); setMessage(null);
-    try {
-      const payload = await postJson<{ recipe: PromptRecipe }>("/api/prompt-recipes/compose", {
-        characterId,
-        contentBriefId: selectedBriefId || null,
-        platform: selectedBrief?.platform_targets || platform,
-        scene: selectedBrief?.visual_direction || selectedCandidate?.visual_motif || scene,
-        generationSettings: { aspectRatio: platform === "Instagram" ? "4:5" : "9:16" }
-      });
-      setRecipe(payload.recipe);
-      setMessage("Creative treatment prepared. Start production when the assignment is ready.");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to prepare creative treatment.");
-    }
-  }
-
-  async function startProduction() {
-    if (!recipe) return;
-    setStartingProduction(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await postJson(`/api/prompt-recipes/${recipe.id}/generate-image`, {});
-      setMessage("Production started. Candidate shots will appear in Portfolio for review.");
-      navigate(productionPath);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to start production.");
-    } finally {
-      setStartingProduction(false);
-    }
-  }
-
-  if (!selectedCharacter) {
-    return (
-      <>
-        <header className="topbar page-heading">
-          <div>
-            <span className="eyebrow">Booking desk</span>
-            <h1>Booking Desk</h1>
-          </div>
-        </header>
-        <section className="concept-command" aria-label="Concept command">
-          <article className="concept-hero">
-            <span>First run</span>
-            <h2>No character</h2>
-            <p>Scout talent before preparing creative treatments.</p>
-            <div className="button-stack">
-              <button className="primary-action" type="button" onClick={() => navigate("/talent")}>Open Roster</button>
-            </div>
-          </article>
-          <div className="concept-stat-grid">
-            <article><span>Ideas</span><strong>0</strong><p>Waiting</p></article>
-            <article><span>Briefs</span><strong>0</strong><p>Waiting</p></article>
-            <article><span>Treatment</span><strong>None</strong><p>Waiting</p></article>
-            <article><span>Frame</span><strong>None</strong><p>Waiting</p></article>
-          </div>
-        </section>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <header className="topbar page-heading">
-        <div>
-          <span className="eyebrow">Creative assignments</span>
-          <h1>Booking Desk</h1>
-        </div>
-      </header>
-      {message && <div className="notice">{message}</div>}
-      {error && <div className="notice error">{error}</div>}
-      <section className="concept-command booking-command" aria-label="Booking assignment">
-        <article className="concept-hero booking-hero">
-          <span>Selected talent</span>
-          <h2>{bookingModel?.talentName}</h2>
-          <p>{bookingModel?.nextStep}</p>
-          <div className="button-stack">
-            <button className={!recipe && !selectedBrief && !selectedCandidateExplicit ? "primary-action" : ""} type="button" onClick={generateActivities} disabled={!characterId}>Propose Booking Ideas</button>
-            <button className={!recipe && !selectedBrief && selectedCandidateExplicit ? "primary-action" : ""} type="button" onClick={createBrief} disabled={!canCreateBrief}>Create Shoot Brief</button>
-            <button className={!recipe && selectedBrief ? "primary-action" : ""} type="button" onClick={composePrompt} disabled={!canComposeRecipe}>Prepare Creative Treatment</button>
-            <button className={recipe ? "primary-action" : ""} type="button" onClick={startProduction} disabled={!recipe || startingProduction}>{startingProduction ? "Starting Production" : "Start Production"}</button>
-          </div>
-        </article>
-        <div className="concept-stat-grid">
-          {conceptStats.map((card) => (
-            <article key={card.label}>
-              <span>{card.label}</span>
-              <strong>{card.value}</strong>
-              <p>{card.detail}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className="prompt-flow-panel booking-flow-panel" aria-label="Booking Desk workflow">
-        {planningSteps.map((step) => (
-          <article key={step.number} className={step.state.includes("ready") || step.state === "Selected" ? "prompt-flow-step complete" : "prompt-flow-step"}>
-            <span>{step.number}</span>
-            <div>
-              <strong>{step.title}</strong>
-              <em>{step.state}</em>
-              <p>{step.body}</p>
-            </div>
-          </article>
-        ))}
-      </section>
-
-      <section className="prompt-studio-grid booking-desk-grid">
-        <article className="settings-preview booking-inputs">
-          <div className="section-heading"><h2>Shoot Brief Inputs</h2><span>{selectedCandidateExplicit ? "Synced from booking idea" : "Manual"}</span></div>
-          <div className="form-stack">
-            <label>Talent<select value={characterId} onChange={(event) => setCharacterId(event.target.value)}>{data.characters.map((character) => <option key={character.id} value={character.id}>{displayModelName(character.name)}</option>)}</select></label>
-            <label>Platform<select value={platform} onChange={(event) => setPlatform(event.target.value)}>{["Instagram", "TikTok", "Threads", "Generic"].map((item) => <option key={item}>{item}</option>)}</select></label>
-            <label>Booking idea / visual setup<textarea value={scene} onChange={(event) => setScene(event.target.value)} /></label>
-            <label>Career goal<textarea value={goal} onChange={(event) => setGoal(event.target.value)} /></label>
-            <label>Audience hypothesis<textarea value={audienceHypothesis} onChange={(event) => setAudienceHypothesis(event.target.value)} /></label>
-            <label>Content strength<input value={contentPillar} onChange={(event) => setContentPillar(event.target.value)} /></label>
-          </div>
-        </article>
-        <article className="settings-preview">
-          <div className="section-heading"><h2>Booking Ideas</h2><span>{selectedCandidateExplicit ? "One selected" : "Choose booking"}</span></div>
-          {candidates.length === 0 ? <EmptyState title="No booking ideas" body="Propose booking ideas to start planning." /> : (
-            <div className="compact-list prompt-choice-list">
-              {candidates.map((candidate) => {
-                const selected = candidate.id === selectedCandidateId;
-                return (
-                  <button className={`prompt-choice${selected ? " selected" : ""}`} key={candidate.id} type="button" onClick={() => selectActivity(candidate.id)}>
-                    <span>
-                      <strong>{candidate.title}</strong>
-                      <small>{candidate.body}</small>
-                      <small>{candidate.platform_fit || "Platform fit not set"} · {candidate.visual_motif || "Visual motif open"} · {candidate.location_fiction || "Location open"}</small>
-                    </span>
-                    <em className={selected ? "status-pill completed" : "status-pill queued"}>{selected ? "chosen" : candidate.status}</em>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </article>
-        <article className="settings-preview">
-          <div className="section-heading"><h2>Shoot Brief</h2><span>{selectedBrief ? "Feeds treatment" : "Create next"}</span></div>
-          {briefs.length === 0 ? <EmptyState title="No shoot briefs" body="Create a shoot brief from a selected booking idea." /> : (
-            <div className="compact-list">
-              {briefs.map((brief) => (
-                <button className={`run-row${selectedBriefId === brief.id ? " selected" : ""}`} key={brief.id} type="button" onClick={() => selectBriefForRecipe(brief)}>
-                  <span>
-                    <strong>{brief.goal}</strong>
-                    <small>{brief.platform_targets} · {brief.content_pillar} · {brief.visual_direction}</small>
-                    {brief.activity_candidate_id && <small>From: {candidates.find((candidate) => candidate.id === brief.activity_candidate_id)?.title ?? "booking idea"}</small>}
-                  </span>
-                  {selectedBriefId === brief.id && <em className="status-pill completed">selected</em>}
-                </button>
-              ))}
-            </div>
-          )}
-        </article>
-        <article className="settings-preview">
-          <div className="section-heading"><h2>Creative Treatment</h2><span>{recipe ? "Ready" : "Not prepared"}</span></div>
-          {!recipe ? (
-            <EmptyState title="No creative treatment" body={selectedBrief ? "Prepare a creative treatment to assemble identity, look, booking idea, and production settings." : "Select or create a shoot brief before preparing a creative treatment."} />
-          ) : (
-            <div className="prompt-preview recipe-output booking-treatment">
-              <strong>Production scene</strong>
-              <p>{recipeScene || "No scene block found."}</p>
-              <strong>Audience hypothesis</strong>
-              <p>{bookingModel?.audienceHypothesis}</p>
-              <div className="inline-actions">
-                <button className="primary-action" type="button" onClick={startProduction} disabled={startingProduction}>{startingProduction ? "Starting Production" : "Start Production"}</button>
-              </div>
-              <details className="technical-treatment-audit">
-                <summary>Technical treatment audit</summary>
-                <div className="compact-list">
-                  <div><strong>Booking idea</strong><small>{selectedBriefSource?.title ?? selectedCandidate?.title ?? "Not linked"}</small></div>
-                  <div><strong>Shoot brief</strong><small>{selectedBrief?.goal ?? recipe.content_brief_id ?? "None"}</small></div>
-                  <div><strong>Treatment ID</strong><small>{recipe.id}</small></div>
-                  <div><strong>Identity bible</strong><small>{recipe.constitution_version_id ?? "None"}</small></div>
-                  <div><strong>Appearance</strong><small>{recipe.appearance_profile_id ?? "None"}</small></div>
-                </div>
-                <strong>Treatment source</strong>
-                <pre>{recipe.final_prompt}</pre>
-                <strong>Negative prompt</strong>
-                <pre>{recipe.negative_prompt}</pre>
-              </details>
-            </div>
-          )}
-        </article>
-      </section>
-    </>
-  );
-}
-
 function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {
   const [characterId, setCharacterId] = useState(() => readAssetRouteState().characterId);
   const [statusFilter, setStatusFilter] = useState(() => readAssetRouteState().status);
   const [platformFit, setPlatformFit] = useState(() => readAssetRouteState().platformFit);
   const [assetQuery, setAssetQuery] = useState("");
   const [assets, setAssets] = useState<ImageAsset[]>([]);
-  const [selectedAssetId, setSelectedAssetId] = useState("");
+  const [selectedAssetId, setSelectedAssetId] = useState(() => new URLSearchParams(location.search).get("shot") ?? "");
   const [selectedAnalyses, setSelectedAnalyses] = useState<AssetAnalysis[]>([]);
   const [recipes, setRecipes] = useState<PromptRecipe[]>([]);
   const [selectedRecipeId, setSelectedRecipeId] = useState("");
@@ -6025,9 +5294,9 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   async function createDraftFromAsset(assetId: string) {
     setError(null); setMessage(null);
     try {
-      await postJson<{ run: RunSummary; draft: Draft }>(`/api/assets/${assetId}/create-draft`, {});
+      const result = await postJson<{ run: RunSummary; draft: Draft }>(`/api/assets/${assetId}/create-draft`, {});
       setMessage("Social package created.");
-      navigate("/review?type=social_package");
+      navigate("/review?item=social:" + result.draft.id);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to create draft package.");
     }
@@ -6081,8 +5350,8 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
       </header>
       {message && <div className="notice">{message}</div>}
       {error && <div className="notice error">{error}</div>}
-      <StageHandoff data={data} stageId="production" navigate={navigate} />
-      <section className="asset-command" aria-label="Asset command">
+
+      <details className="production-options"><summary>Production settings</summary><section className="asset-command" aria-label="Asset command">
         <article className="asset-hero">
           <span>Production</span>
           <h2>{selectedRecipe ? "Creative treatment selected" : "No treatment selected"}</h2>
@@ -6153,10 +5422,10 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
           </details>
         </article>
       </section>
-      <section className="asset-workbench">
+      </details><section className="asset-workbench">
         <article className="settings-preview asset-controls">
           <div className="asset-filter-heading">
-            <h2>Portfolio controls</h2>
+            <h2>Filters</h2>
             <span>{activeFilterCount ? `${activeFilterCount} active` : "All shots"}</span>
             <button type="button" onClick={() => { void clearAssetFilters(); }} disabled={!activeFilterCount}>Reset</button>
           </div>
@@ -6168,7 +5437,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
           </div>
         </article>
         <article className="settings-preview asset-grid-panel">
-          <div className="section-heading"><h2>Portfolio Shots</h2><span>{visibleAssets.length}/{assets.length}</span></div>
+          <div className="section-heading"><h2>Shots</h2><span>{visibleAssets.length}/{assets.length}</span></div>
           <div className="asset-lane" aria-label="Asset status lanes">
             {assetQuickLanes.map((lane) => (
               <button key={lane.label} className={statusFilter === lane.status ? "selected" : ""} type="button" onClick={() => applyFilters(lane.status, platformFit)}>
@@ -6180,7 +5449,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
           {assets.length === 0 ? <EmptyState title="No portfolio shots yet" body="Prepare a creative treatment, then start the first production." /> : visibleAssets.length === 0 ? <EmptyState title="No matching shots" body="Change filters or start a new production." /> : (
             <div className="asset-grid">
               {visibleAssets.map((asset) => (
-                <button key={asset.id} className={`asset-card ${selectedAsset?.id === asset.id ? "selected" : ""}`} type="button" onClick={() => setSelectedAssetId(asset.id)}>
+                <button key={asset.id} className={`asset-card ${selectedAsset?.id === asset.id ? "selected" : ""}`} type="button" onClick={() => { setSelectedAssetId(asset.id); if (window.matchMedia("(max-width: 900px)").matches) document.querySelector(".asset-detail-panel")?.scrollIntoView({block:"start"}) }}>
                   <img src={`${apiBaseUrl()}/api/assets/${asset.id}/file`} alt={safeAssetAltText(asset.latestAnalysis?.alt_text, `Portfolio shot from ${formatDate(asset.created_at)}`)} />
                   <span><strong>{assetStatusLabel(asset.status)}</strong><small>{formatDate(asset.created_at)}</small></span>
                   {asset.latestAnalysis && <em>{asset.latestAnalysis.identity_match} · {asset.latestAnalysis.identity_score}</em>}
@@ -6225,10 +5494,10 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
                   {selectedAnalysis ? "Review Quality Again" : "Review Quality"}
                 </button>
                 <button className={selectedAnalysis ? "primary-action" : ""} type="button" onClick={() => reviewAsset(selectedAsset.id, "approved_post_asset")} disabled={Boolean(assetReviewPending)} aria-busy={assetReviewPending === "approved_post_asset"}>
-                  {assetReviewPending === "approved_post_asset" ? "Approving" : selectedAsset.status === "approved_post_asset" ? "Approved for publishing" : "Approve for Publishing"}
+                  {assetReviewPending === "approved_post_asset" ? "Approving" : selectedAsset.status === "approved_post_asset" ? "Approved for post" : "Approve for post"}
                 </button>
-                <button type="button" onClick={() => createDraftFromAsset(selectedAsset.id)} disabled={selectedAsset.status !== "approved_post_asset" || Boolean(assetReviewPending)}>Create Social Package</button>
-                <button type="button" onClick={() => regenerateAsset(selectedAsset.id)} disabled={!selectedAsset.prompt_recipe_id}>Regenerate</button>
+                <button type="button" onClick={() => createDraftFromAsset(selectedAsset.id)} disabled={selectedAsset.status !== "approved_post_asset" || Boolean(assetReviewPending)}>Create post</button>
+                <button type="button" onClick={() => regenerateAsset(selectedAsset.id)} disabled={!selectedAsset.prompt_recipe_id}>Generate another take</button>
               </div>
               <details className="editor-drawer asset-decision-drawer">
                 <summary>Decision note and alternates</summary>
@@ -6252,868 +5521,6 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   );
 }
 
-function DraftReviewDesk({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {
-  const [queueFilter, setQueueFilter] = useState<ReviewDecisionType | "all">(() => {
-    const reviewType = readReviewRouteState().type;
-    return readDraftRouteState().status ? "social_package" : reviewType;
-  });
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [assets, setAssets] = useState<ImageAsset[]>([]);
-  const [characterDetails, setCharacterDetails] = useState<CharacterDetail[]>([]);
-  const [selectedDecisionId, setSelectedDecisionId] = useState("");
-  const [selectedPlatform, setSelectedPlatform] = useState("instagram");
-  const [variantDraft, setVariantDraft] = useState({
-    caption: "",
-    hashtags: "",
-    altText: "",
-    disclosureText: "",
-    notes: "",
-    aiGenerated: false,
-    paidPartnership: false,
-    brandContent: false
-  });
-  const [publishUrl, setPublishUrl] = useState("");
-  const [publishNotes, setPublishNotes] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [draftActionPending, setDraftActionPending] = useState<string | null>(null);
-  const [copyEditorOpen, setCopyEditorOpen] = useState(false);
-  const [reviewReason, setReviewReason] = useState("");
-  const packetCharacters = characterDetails.length ? characterDetails : data.characters;
-  const decisionPackets = buildReviewDecisionPackets({
-    characters: packetCharacters,
-    drafts,
-    assets,
-    runs: data.runs
-  });
-  const filteredDecisionPackets = queueFilter === "all" ? decisionPackets : decisionPackets.filter((packet) => packet.type === queueFilter);
-  const selectedDecision = filteredDecisionPackets.find((packet) => packet.id === selectedDecisionId) ?? filteredDecisionPackets[0] ?? null;
-  const selectedDraft = selectedDecision?.technicalSource.draftId ? drafts.find((draft) => draft.id === selectedDecision.technicalSource.draftId) ?? null : null;
-  const selectedAsset = selectedDecision?.technicalSource.assetId ? assets.find((asset) => asset.id === selectedDecision.technicalSource.assetId) ?? selectedDraft?.asset ?? null : null;
-  const selectedRun = selectedDecision?.technicalSource.runId ? data.runs.find((run) => run.id === selectedDecision.technicalSource.runId) ?? null : null;
-  const selectedProposal = selectedDecision?.technicalSource.proposalId
-    ? characterDetails.flatMap((character) => character.identityProposals).find((proposal) => proposal.id === selectedDecision.technicalSource.proposalId) ?? null
-    : null;
-  const selectedVariant = selectedDraft?.variants?.find((variant) => variant.platform === selectedPlatform) ?? selectedDraft?.variants?.[0] ?? null;
-  const variantDirty = Boolean(
-    selectedVariant &&
-      (variantDraft.caption !== selectedVariant.caption ||
-        variantDraft.hashtags !== (selectedVariant.hashtags ?? "") ||
-        variantDraft.altText !== (selectedVariant.alt_text ?? "") ||
-        variantDraft.disclosureText !== (selectedVariant.disclosure_text ?? "") ||
-        variantDraft.notes !== (selectedVariant.notes ?? "") ||
-        variantDraft.aiGenerated !== Boolean(selectedVariant.ai_generated_flag) ||
-        variantDraft.paidPartnership !== Boolean(selectedVariant.paid_partnership_flag) ||
-        variantDraft.brandContent !== Boolean(selectedVariant.brand_content_flag))
-	  );
-
-  useEffect(() => {
-    if (selectedDraft?.variants?.length && !selectedDraft.variants.some((variant) => variant.platform === selectedPlatform)) {
-      setSelectedPlatform(selectedDraft.variants[0].platform);
-      return;
-    }
-    if (!selectedVariant) {
-      setVariantDraft({
-        caption: "",
-        hashtags: "",
-        altText: "",
-        disclosureText: "",
-        notes: "",
-        aiGenerated: false,
-        paidPartnership: false,
-        brandContent: false
-      });
-      return;
-    }
-    setVariantDraft({
-      caption: selectedVariant.caption,
-      hashtags: selectedVariant.hashtags ?? "",
-      altText: selectedVariant.alt_text ?? "",
-      disclosureText: selectedVariant.disclosure_text ?? "",
-      notes: selectedVariant.notes ?? "",
-      aiGenerated: Boolean(selectedVariant.ai_generated_flag),
-      paidPartnership: Boolean(selectedVariant.paid_partnership_flag),
-      brandContent: Boolean(selectedVariant.brand_content_flag)
-    });
-  }, [selectedVariant?.id]);
-
-  async function loadReviewData() {
-    const characterIds = data.characters.map((character) => character.id);
-    const [draftResponse, assetResponse, detailResponses] = await Promise.all([
-      fetch(`${apiBaseUrl()}/api/drafts`),
-      fetch(`${apiBaseUrl()}/api/assets`),
-      Promise.all(characterIds.map((id) => fetch(`${apiBaseUrl()}/api/characters/${id}`)))
-    ]);
-    if (!draftResponse.ok || !assetResponse.ok || detailResponses.some((response) => !response.ok)) {
-      throw new Error("Unable to load Review Desk decisions.");
-    }
-    const [draftPayload, assetPayload, detailPayloads] = await Promise.all([
-      draftResponse.json() as Promise<{ drafts: Draft[] }>,
-      assetResponse.json() as Promise<{ assets: ImageAsset[] }>,
-      Promise.all(detailResponses.map((response) => response.json() as Promise<{ character: CharacterDetail }>))
-    ]);
-    const nextCharacterDetails = detailPayloads.map((payload) => payload.character);
-    const nextPackets = buildReviewDecisionPackets({
-      characters: nextCharacterDetails.length ? nextCharacterDetails : data.characters,
-      drafts: draftPayload.drafts,
-      assets: assetPayload.assets,
-      runs: data.runs
-    });
-    setDrafts(draftPayload.drafts);
-    setAssets(assetPayload.assets);
-    setCharacterDetails(nextCharacterDetails);
-    setSelectedDecisionId((current) => {
-      const nextVisible = queueFilter === "all" ? nextPackets : nextPackets.filter((packet) => packet.type === queueFilter);
-      return nextVisible.some((packet) => packet.id === current) ? current : nextVisible[0]?.id ?? "";
-    });
-  }
-
-  const characterIdsKey = data.characters.map((character) => character.id).join("|");
-  const runReviewKey = data.runs.map((run) => `${run.id}:${run.status}:${run.updated_at}`).join("|");
-
-  useEffect(() => {
-    loadReviewData().catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load Review Desk decisions."));
-  }, [characterIdsKey, runReviewKey, queueFilter]);
-
-  async function updateVariant(patch: Partial<PlatformVariant>) {
-    if (!selectedVariant) return;
-    setError(null); setMessage(null);
-    try {
-      await patchJson(`/api/platform-variants/${selectedVariant.id}`, patch);
-      setMessage("Platform copy saved.");
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save variant.");
-    }
-  }
-
-  async function saveVariantCopy() {
-    if (!selectedVariant) return;
-    await updateVariant({
-      caption: variantDraft.caption,
-      hashtags: variantDraft.hashtags,
-      alt_text: variantDraft.altText,
-      disclosure_text: variantDraft.disclosureText,
-      notes: variantDraft.notes,
-      ai_generated_flag: variantDraft.aiGenerated ? 1 : 0,
-      paid_partnership_flag: variantDraft.paidPartnership ? 1 : 0,
-      brand_content_flag: variantDraft.brandContent ? 1 : 0
-    });
-  }
-
-  async function reviewDraftPacket(draft: Draft, statusValue: string, reason = "Manual Review Desk action.", successMessage?: string, pendingKey = statusValue) {
-    setError(null); setMessage(null);
-    setDraftActionPending(pendingKey);
-    try {
-      await patchJson(`/api/drafts/${draft.id}`, { status: statusValue, reason });
-      setMessage(successMessage ?? `Social package marked ${statusValue.replaceAll("_", " ")}.`);
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to review social package.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function exportDraftPacket(draft: Draft) {
-    setError(null); setMessage(null);
-    setDraftActionPending("export");
-    try {
-      await postJson<{ package: PublishingPackage }>(`/api/drafts/${draft.id}/export`, {});
-      setMessage("Placement package prepared.");
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to prepare placement package.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function publishDraftPacket(draft: Draft, variant: PlatformVariant | null) {
-    if (!variant) return;
-    setError(null); setMessage(null);
-    setDraftActionPending("publish");
-    try {
-      await postJson(`/api/drafts/${draft.id}/publish`, {
-        platform: variant.platform,
-        liveUrl: publishUrl || null,
-        notes: publishNotes || "Manual publishing ledger update."
-      });
-      setMessage("Publishing ledger updated.");
-      setPublishUrl("");
-      setPublishNotes("");
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to mark published.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function analyzeAssetPacket(asset: ImageAsset) {
-    setError(null); setMessage(null);
-    setDraftActionPending("quality");
-    try {
-      await postJson(`/api/assets/${asset.id}/analyze`, {});
-      setMessage("Quality review added to the decision packet.");
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to review portfolio shot quality.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function reviewAssetPacket(asset: ImageAsset, statusValue: string, successMessage: string) {
-    setError(null); setMessage(null);
-    setDraftActionPending(statusValue);
-    try {
-      await postJson(`/api/assets/${asset.id}/review`, { status: statusValue, reason: reviewReason || `Review Desk marked shot ${statusValue.replaceAll("_", " ")}.` });
-      setMessage(successMessage);
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to review portfolio shot.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function requestAssetRevision(asset: ImageAsset) {
-    setError(null); setMessage(null);
-    setDraftActionPending("revision");
-    try {
-      if (asset.prompt_recipe_id) {
-        await postJson<{ asset: ImageAsset }>(`/api/assets/${asset.id}/regenerate`, {});
-        setMessage("Revision requested. A new candidate shot was generated from treatment fixes.");
-      } else {
-        await postJson(`/api/assets/${asset.id}/review`, { status: "rejected_quality", reason: reviewReason || "Revision requested from Review Desk." });
-        setMessage("Revision requested. Shot kept out of the portfolio queue.");
-      }
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to request revision.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function reviewCareerProposal(statusValue: "approved" | "rejected") {
-    if (!selectedProposal) return;
-    setError(null); setMessage(null);
-    setDraftActionPending(`proposal:${statusValue}`);
-    try {
-      await postJson(`/api/identity-proposals/${selectedProposal.id}/review`, {
-        status: statusValue,
-        constitutionChangeReason: selectedProposal.kind === "constitution_patch" ? "Approved from Review Desk." : undefined
-      });
-      setMessage(statusValue === "approved" ? "Career update approved." : "Career update rejected.");
-      await loadReviewData();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to review career update.");
-    } finally {
-      setDraftActionPending(null);
-    }
-  }
-
-  async function handlePrimaryDecision() {
-    if (!selectedDecision) return;
-    if (selectedDecision.type === "portfolio_candidate" && selectedAsset) {
-      if (!selectedAsset.latestAnalysis) {
-        await analyzeAssetPacket(selectedAsset);
-        return;
-      }
-      await reviewAssetPacket(selectedAsset, "approved_post_asset", "Portfolio shot approved for publishing.");
-      return;
-    }
-    if (selectedDecision.type === "social_package" && selectedDraft) {
-      if (selectedDraft.status === "approved") {
-        await exportDraftPacket(selectedDraft);
-        return;
-      }
-      if (selectedDraft.status === "exported") {
-        await publishDraftPacket(selectedDraft, selectedVariant);
-        return;
-      }
-      await reviewDraftPacket(selectedDraft, "approved", "Approved from Review Desk.", "Social package approved.", "approved");
-      return;
-    }
-    if (selectedDecision.type === "career_direction") {
-      await reviewCareerProposal("approved");
-      return;
-    }
-    if (selectedDecision.type === "studio_attention" && selectedRun) {
-      navigate(`/runs/${selectedRun.id}`);
-    }
-  }
-
-  const decisionCounts: Array<{ type: ReviewDecisionType | "all"; label: string; detail: string; count: number }> = [
-    { type: "all", label: "Decision Queue", detail: "all director actions", count: decisionPackets.length },
-    { type: "portfolio_candidate", label: "Portfolio", detail: "candidate shots", count: decisionPackets.filter((packet) => packet.type === "portfolio_candidate").length },
-    { type: "social_package", label: "Social Packages", detail: "approval and placement", count: decisionPackets.filter((packet) => packet.type === "social_package").length },
-    { type: "career_direction", label: "Career Updates", detail: "identity learning", count: decisionPackets.filter((packet) => packet.type === "career_direction").length },
-    { type: "studio_attention", label: "Studio Attention", detail: "production gates", count: decisionPackets.filter((packet) => packet.type === "studio_attention").length }
-  ];
-
-  return (
-    <>
-      <header className="topbar page-heading"><div><h1>Review Desk</h1></div></header>
-      {message && <div className="notice">{message}</div>}
-      {error && <div className="notice error">{error}</div>}
-      <StageHandoff data={data} stageId="review" navigate={navigate} />
-      <section className="review-queue-overview decision-filter-row" aria-label="Decision queue filters">
-        {decisionCounts.map((queue) => (
-          <button
-            className={queueFilter === queue.type ? "active" : ""}
-            key={queue.type}
-            type="button"
-            onClick={() => {
-              setQueueFilter(queue.type);
-              replaceRouteQuery("/review", { type: queue.type === "all" ? null : queue.type });
-            }}
-          >
-            <span>{queue.label}</span>
-            <strong>{queue.count}</strong>
-            <small>{queue.detail}</small>
-          </button>
-        ))}
-      </section>
-      <section className="review-decision-workbench">
-        <article className="settings-preview decision-queue-panel">
-          <div className="section-heading"><h2>Decisions</h2><span>{filteredDecisionPackets.length}</span></div>
-          {filteredDecisionPackets.length === 0 ? (
-            <div className="review-clear-state">
-              <EmptyState title="Nothing needs approval" body="The Review Desk is clear." />
-              <div className="button-stack">
-                <button type="button" onClick={() => navigate("/talent")}>Open Roster</button>
-                <button className="primary-action" type="button" onClick={() => navigate("/prompt-studio")}>Book New Work</button>
-              </div>
-            </div>
-          ) : (
-            <div className="compact-list decision-list">
-              {filteredDecisionPackets.map((packet) => (
-                <button key={packet.id} className={`run-row${selectedDecision?.id === packet.id ? " selected" : ""}`} type="button" onClick={() => setSelectedDecisionId(packet.id)}>
-                  <span>
-                    <strong>{packet.title}</strong>
-                    <small>{reviewTypeLabel(packet.type)} · {packet.statusLabel}</small>
-                  </span>
-                  {packet.previewImageAssetId ? (
-                    <img src={`${apiBaseUrl()}/api/assets/${packet.previewImageAssetId}/file`} alt={packet.previewAlt} />
-                  ) : (
-                    <em>{packet.talentName}</em>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-        </article>
-        <article className="settings-preview draft-detail-panel output-review-panel selected-decision-panel">
-          <div className="section-heading"><h2>Selected Decision</h2></div>
-          {!selectedDecision ? <EmptyState title="No decision selected" body="The Review Desk is clear." /> : (
-            <div className="asset-detail output-review-detail">
-              <div className="score-row">
-                <span className={statusClass(selectedDecision.type)}>{reviewTypeLabel(selectedDecision.type)}</span>
-                <span>{selectedDecision.talentName}</span>
-              </div>
-              <div className="decision-packet-heading">
-                <h2>{selectedDecision.title}</h2>
-                <p>{selectedDecision.summary}</p>
-              </div>
-              <div className="review-packet-item review-packet-recommendation review-lead-recommendation">
-                <span>Recommendation</span>
-                <strong>{selectedDecision.recommendation}</strong>
-              </div>
-              <div className="draft-primary-actions review-actions" aria-label="Director actions">
-                <button className="primary-action" type="button" onClick={handlePrimaryDecision} disabled={Boolean(draftActionPending)} aria-busy={draftActionPending === "approved" || draftActionPending === "quality" || draftActionPending === "export" || draftActionPending === "publish" || draftActionPending === "proposal:approved"}>
-                  {draftActionPending ? "Working" : selectedDecision.primaryActionLabel}
-                </button>
-                {selectedDecision.type === "portfolio_candidate" && selectedAsset?.latestAnalysis && (
-                  <>
-                    <button type="button" onClick={() => reviewAssetPacket(selectedAsset, "approved_reference", "Portfolio shot added as an identity anchor.")} disabled={Boolean(draftActionPending)}>Add to Portfolio</button>
-                    <button type="button" onClick={() => requestAssetRevision(selectedAsset)} disabled={Boolean(draftActionPending)}>Request Revision</button>
-                    <button type="button" onClick={() => reviewAssetPacket(selectedAsset, "rejected_quality", "Portfolio shot rejected.")} disabled={Boolean(draftActionPending)}>Reject</button>
-                  </>
-                )}
-                {selectedDecision.type === "portfolio_candidate" && selectedAsset && !selectedAsset.latestAnalysis && (
-                  <button type="button" onClick={() => navigate("/library")}>Open Portfolio</button>
-                )}
-                {selectedDecision.type === "social_package" && selectedDraft && (
-                  <>
-                    <button type="button" onClick={() => setCopyEditorOpen(true)}>Edit Copy</button>
-                    {selectedDraft.status === "needs_review" && <button type="button" onClick={() => reviewDraftPacket(selectedDraft, "rejected", "Revision requested from Review Desk.", "Revision requested.", "revision")} disabled={Boolean(draftActionPending)}>Request Revision</button>}
-                    {selectedDraft.status === "needs_review" && <button type="button" onClick={() => reviewDraftPacket(selectedDraft, "rejected", "Rejected from Review Desk.", "Social package rejected.", "rejected")} disabled={Boolean(draftActionPending)}>Reject</button>}
-                    {selectedDraft.status !== "needs_review" && <button type="button" onClick={() => navigate("/calendar")}>Open Publishing</button>}
-                  </>
-                )}
-                {selectedDecision.type === "career_direction" && (
-                  <button type="button" onClick={() => reviewCareerProposal("rejected")} disabled={Boolean(draftActionPending)}>Reject</button>
-                )}
-                {selectedDecision.type === "studio_attention" && (
-                  <button type="button" onClick={() => navigate("/settings")}>Open Studio Ops</button>
-                )}
-              </div>
-              <div className="review-decision-packet decision-packet-grid">
-                <div className="review-packet-item review-packet-reasons">
-                  <span>Why</span>
-                  <ul>
-                    {selectedDecision.why.map((reason) => <li key={reason}>{reason}</li>)}
-                  </ul>
-                </div>
-                <div className="review-packet-item">
-                  <span>Risk</span>
-                  <p>{selectedDecision.risk}</p>
-                </div>
-                <div className="review-packet-item">
-                  <span>What happens next</span>
-                  <p>{selectedDecision.consequence}</p>
-                </div>
-              </div>
-              {selectedDecision.previewImageAssetId ? (
-                <figure className="review-preview-figure">
-                  <img className="review-asset-preview" src={`${apiBaseUrl()}/api/assets/${selectedDecision.previewImageAssetId}/file`} alt={selectedDecision.previewAlt} />
-                  <figcaption>Candidate preview</figcaption>
-                </figure>
-              ) : (
-                <div className="decision-text-preview">
-                  <span>{reviewTypeLabel(selectedDecision.type)}</span>
-                  <strong>{selectedDecision.statusLabel}</strong>
-                  <p>{selectedDecision.summary}</p>
-                </div>
-              )}
-              {selectedDecision.type === "portfolio_candidate" && selectedAsset && (
-                <details className="editor-drawer asset-decision-drawer">
-                  <summary>Decision note</summary>
-                  <label>Review reason<textarea value={reviewReason} onChange={(event) => setReviewReason(event.target.value)} placeholder="Optional note for the review log" /></label>
-                </details>
-              )}
-              {selectedDecision.type === "social_package" && selectedDraft && (
-                <details className="editor-drawer draft-variant-drawer" open={copyEditorOpen} onToggle={(event) => setCopyEditorOpen(event.currentTarget.open)}>
-                  <summary>Caption and platform copy</summary>
-                  <div className="tab-row">{selectedDraft.variants?.map((variant) => (
-                    <button key={variant.id} type="button" className={variant.platform === selectedPlatform ? "selected" : ""} onClick={() => setSelectedPlatform(variant.platform)}>
-                      <span className={`platform-inline ${platformClass(variant.platform)}`}>{platformIcon(variant.platform, 14)}{platformLabel(variant.platform)}</span>
-                    </button>
-                  ))}</div>
-                  {selectedVariant && <div className="form-stack">
-                    <label>Caption<textarea value={variantDraft.caption} onChange={(event) => setVariantDraft({ ...variantDraft, caption: event.target.value })} /></label>
-                    <label>Hashtags<input value={variantDraft.hashtags} onChange={(event) => setVariantDraft({ ...variantDraft, hashtags: event.target.value })} /></label>
-                    <label>Alt text<textarea value={variantDraft.altText} onChange={(event) => setVariantDraft({ ...variantDraft, altText: event.target.value })} /></label>
-                    <label>Disclosure<textarea value={variantDraft.disclosureText} onChange={(event) => setVariantDraft({ ...variantDraft, disclosureText: event.target.value })} /></label>
-                    <label>Readiness notes<textarea value={variantDraft.notes} onChange={(event) => setVariantDraft({ ...variantDraft, notes: event.target.value })} /></label>
-                    <label className="checkbox-row"><input type="checkbox" checked={variantDraft.aiGenerated} onChange={(event) => setVariantDraft({ ...variantDraft, aiGenerated: event.target.checked })} /> AI-generated</label>
-                    <label className="checkbox-row"><input type="checkbox" checked={variantDraft.paidPartnership} onChange={(event) => setVariantDraft({ ...variantDraft, paidPartnership: event.target.checked })} /> Paid partnership</label>
-                    <label className="checkbox-row"><input type="checkbox" checked={variantDraft.brandContent} onChange={(event) => setVariantDraft({ ...variantDraft, brandContent: event.target.checked })} /> Brand content</label>
-                    <div className="form-footer">
-                      <span>{variantDirty ? "Unsaved" : "Saved"}</span>
-                      <button className="primary-action" type="button" onClick={saveVariantCopy} disabled={!variantDirty}>Save platform copy</button>
-                    </div>
-                  </div>}
-                </details>
-              )}
-              {selectedDecision.type === "social_package" && selectedDraft && (
-                <details className="editor-drawer draft-publish-drawer">
-                  <summary>Live placement ledger</summary>
-                  <div className="form-stack">
-                    <label>Live URL<input value={publishUrl} onChange={(event) => setPublishUrl(event.target.value)} placeholder="https://..." /></label>
-                    <label>Publishing notes<input value={publishNotes} onChange={(event) => setPublishNotes(event.target.value)} /></label>
-                    <button type="button" onClick={() => publishDraftPacket(selectedDraft, selectedVariant)} disabled={Boolean(draftActionPending)} aria-busy={draftActionPending === "publish"}>{draftActionPending === "publish" ? "Marking live" : "Mark Live"}</button>
-                  </div>
-                  {selectedDraft.packages && selectedDraft.packages.length > 0 && <div className="compact-list"><div><strong>Latest placement package</strong><small>{selectedDraft.packages[0].files.join(", ")}</small></div></div>}
-                </details>
-              )}
-              <details className="raw-details review-debug-drawer">
-                <summary>Technical audit</summary>
-                <pre>{JSON.stringify(selectedDecision.technicalAudit, null, 2)}</pre>
-              </details>
-            </div>
-          )}
-        </article>
-      </section>
-    </>
-  );
-}
-
-function CalendarLedgerPage({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {
-  const [events, setEvents] = useState<PublishingEvent[]>([]);
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [selectedEventId, setSelectedEventId] = useState("");
-  const [dossierOpen, setDossierOpen] = useState(true);
-  const [latestFeedbackId, setLatestFeedbackId] = useState("");
-  const [selectedBucket, setSelectedBucket] = useState(() => readCalendarRouteState().bucket);
-  const [feedbackForm, setFeedbackForm] = useState({
-    impressions: "1200",
-    reach: "900",
-    likes: "80",
-    comments: "12",
-    shares: "7",
-    saves: "18",
-    profileVisits: "20",
-    followsGained: "4",
-    qualitativeNotes: "Audience liked the transparent studio-process framing.",
-    topComments: "Love the process; feels consistent.",
-    operatorJudgment: "On-character and worth repeating."
-  });
-  useEffect(() => {
-    Promise.all([
-      fetch(`${apiBaseUrl()}/api/publishing-events`),
-      fetch(`${apiBaseUrl()}/api/drafts`)
-    ])
-      .then(async ([eventResponse, draftResponse]) => {
-        if (!eventResponse.ok || !draftResponse.ok) throw new Error("Unable to load publishing desk.");
-        const eventPayload = (await eventResponse.json()) as { events: PublishingEvent[] };
-        const draftPayload = (await draftResponse.json()) as { drafts: Draft[] };
-        return { events: eventPayload.events, drafts: draftPayload.drafts };
-      })
-      .then((payload) => {
-        setEvents(payload.events);
-        setDrafts(payload.drafts);
-        setSelectedEventId((current) => current || payload.events[0]?.id || "");
-        setDossierOpen(Boolean(payload.events.length));
-      })
-      .catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to load publishing desk."));
-  }, []);
-  const updateFeedback = (key: keyof typeof feedbackForm, value: string) => setFeedbackForm({ ...feedbackForm, [key]: value });
-  async function submitFeedback() {
-    const targetEventId = selectedEvent?.id ?? selectedEventId;
-    if (!targetEventId) return;
-    setError(null); setMessage(null);
-    try {
-      const payload = await postJson<{ feedback: SocialFeedback }>(`/api/publishing-events/${targetEventId}/feedback`, {
-        impressions: Number(feedbackForm.impressions),
-        reach: Number(feedbackForm.reach),
-        likes: Number(feedbackForm.likes),
-        comments: Number(feedbackForm.comments),
-        shares: Number(feedbackForm.shares),
-        saves: Number(feedbackForm.saves),
-        profileVisits: Number(feedbackForm.profileVisits),
-        followsGained: Number(feedbackForm.followsGained),
-        qualitativeNotes: feedbackForm.qualitativeNotes,
-        topComments: feedbackForm.topComments,
-        operatorJudgment: feedbackForm.operatorJudgment
-      });
-      setLatestFeedbackId(payload.feedback.id);
-      setMessage("Audience response logged.");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to log feedback.");
-    }
-  }
-  async function runReflection() {
-    if (!latestFeedbackId) return;
-    setError(null); setMessage(null);
-    try {
-      const payload = await postJson<{ run: RunSummary }>(`/api/feedback/${latestFeedbackId}/reflection-run`, {});
-      setMessage("Audience debrief started.");
-      window.history.pushState({}, "", `/runs/${payload.run.id}`);
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to run reflection.");
-    }
-  }
-  const buckets = ["planned", "draft_ready", "exported", "published", "needs_feedback"];
-  const matchingEventsForBucket = (bucket: string) =>
-    events.filter((event) => event.status === bucket || (bucket === "published" && event.published_at));
-  const filteredEvents = selectedBucket === "all" ? events : matchingEventsForBucket(selectedBucket);
-  const publishedEvents = matchingEventsForBucket("published");
-  const statusColumns = ["planned", "draft_ready", "exported", "published", "needs_feedback"];
-  const statusColumnLabels: Record<string, string> = {
-    planned: "Plan",
-    draft_ready: "Draft",
-    exported: "Package",
-    published: "Live",
-    needs_feedback: "Due"
-  };
-  const platformRows = Array.from(new Set(["instagram", "tiktok", "youtube", "x", "blog", ...events.map((event) => event.platform || "unknown")])).map((platform) => ({
-    platform,
-    counts: statusColumns.map((status) => ({
-      status,
-      count: matchingEventsForBucket(status).filter((event) => (event.platform || "unknown") === platform).length
-    })),
-    total: events.filter((event) => (event.platform || "unknown") === platform).length
-  }));
-  const responseDueCount = matchingEventsForBucket("needs_feedback").length + (publishedEvents.length && !latestFeedbackId ? 1 : 0);
-  const boardEvents = filteredEvents.slice(0, 8);
-  const selectedEvent = dossierOpen
-    ? filteredEvents.find((event) => event.id === selectedEventId) ??
-      filteredEvents[0] ??
-      events.find((event) => event.id === selectedEventId) ??
-      null
-    : null;
-  const latestPublished = publishedEvents[0] ?? null;
-  const selectedDraft = drafts.find((draft) => draft.id === selectedEvent?.draft_id) ?? drafts[0] ?? null;
-  const selectedVariant = selectedDraft?.variants?.find((variant) => variant.platform === selectedEvent?.platform) ?? selectedDraft?.variants?.[0] ?? null;
-  const selectedAsset = selectedDraft?.asset ?? null;
-  const characterNames = new Map(data.characters.map((character) => [character.id, displayModelName(character.name)]));
-  const selectedTalentName = selectedDraft?.character_id ? characterNames.get(selectedDraft.character_id) ?? "Unassigned talent" : "Unassigned talent";
-  const selectedPlacementTitle = agencyFacingPackageTitle(selectedDraft?.title, selectedTalentName);
-  const selectedPlacementCaption = selectedVariant?.caption && selectedDraft?.title
-    ? selectedVariant.caption.replace(selectedDraft.title, selectedPlacementTitle)
-    : selectedVariant?.caption;
-  const dossierImageUrl = selectedAsset?.id ? `${apiBaseUrl()}/api/assets/${selectedAsset.id}/file` : "";
-  const reviewDrafts = drafts.filter((draft) => ["needs_review", "draft_ready", "packaged"].includes(draft.status)).slice(0, 4);
-  const recentRows = drafts.slice(0, 4);
-  const today = new Date();
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-  const weekDates = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    return date;
-  });
-  const weekDays = weekDates.map((date) => date.toLocaleDateString([], { weekday: "short", day: "2-digit" }));
-  const weekLabel = `${weekDates[0].toLocaleDateString([], { month: "short", day: "numeric" })} - ${weekDates[6].toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}`;
-  const timeSlots = ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00"];
-  const scheduleItems = [
-    ...events.map((event, index) => ({
-      id: event.id,
-      eventId: event.id,
-      platform: event.platform || "post",
-      title: event.live_url ? "Live post" : "Ledger entry",
-      detail: event.status.replaceAll("_", " "),
-      tone: event.platform || "post",
-      dayIndex: index % weekDays.length,
-      slotIndex: (index * 2 + 1) % timeSlots.length
-    })),
-    ...drafts.map((draft, index) => ({
-      id: draft.id,
-      eventId: null,
-      platform: draft.variants?.[0]?.platform ?? "draft",
-      title: agencyFacingPackageTitle(draft.title, characterNames.get(draft.character_id)),
-      detail: draft.status.replaceAll("_", " "),
-      tone: draft.variants?.[0]?.platform ?? "draft",
-      dayIndex: (index + 1) % weekDays.length,
-      slotIndex: (index * 2) % timeSlots.length
-    }))
-  ];
-  const selectedEventIndex = selectedEvent ? events.findIndex((event) => event.id === selectedEvent.id) : -1;
-  const canLogResponse = selectedEvent?.status === "published" || selectedEvent?.status === "needs_feedback";
-  const goToEvent = (direction: -1 | 1) => {
-    if (!events.length) return;
-    const nextIndex = selectedEventIndex < 0 ? 0 : (selectedEventIndex + direction + events.length) % events.length;
-    setSelectedEventId(events[nextIndex]?.id ?? "");
-    setDossierOpen(true);
-  };
-  const selectCurrentWindow = () => {
-    setSelectedEventId(events[0]?.id ?? "");
-    setDossierOpen(Boolean(events.length));
-  };
-  return (
-    <>
-      <header className="topbar page-heading calendar-topbar">
-        <div>
-          <h1>Publishing</h1>
-        </div>
-      </header>
-      {message && <div className="notice">{message}</div>}
-      {error && <div className="notice error">{error}</div>}
-      <StageHandoff data={data} stageId="publishing" navigate={navigate} />
-      <section className="status-lane publishing-bucket-lane" aria-label="Publishing buckets">
-        <button className={selectedBucket === "all" ? "active" : ""} type="button" onClick={() => { setSelectedBucket("all"); replaceRouteQuery("/calendar", { bucket: null }); }}>
-          <strong>{events.length}</strong>
-          <span>All events</span>
-        </button>
-        {statusColumns.map((bucket) => (
-          <button className={selectedBucket === bucket ? "active" : ""} key={bucket} type="button" onClick={() => { setSelectedBucket(bucket); replaceRouteQuery("/calendar", { bucket }); }}>
-            <strong>{matchingEventsForBucket(bucket).length}</strong>
-            <span>{statusColumnLabels[bucket]}</span>
-          </button>
-        ))}
-      </section>
-      <section className="calendar-agency-layout">
-        <div className="calendar-main-column">
-          <section className="publishing-desk" aria-label="Publishing control desk">
-            <article className="route-matrix-panel">
-              <div className="section-heading">
-                <h2>Route matrix</h2>
-              </div>
-              <table className="route-matrix">
-                <thead>
-                  <tr>
-                    <th>Platform</th>
-                    {statusColumns.map((status) => <th key={status}>{statusColumnLabels[status]}</th>)}
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {platformRows.map((row) => (
-                    <tr key={row.platform}>
-                      <td>
-                        <span className="platform-cell">
-                          <span className={`platform-mark ${platformClass(row.platform)}`}>{platformIcon(row.platform)}</span>
-                          <span>{platformLabel(row.platform)}</span>
-                        </span>
-                      </td>
-                      {row.counts.map((count) => <td key={count.status}>{count.count}</td>)}
-                      <td>{row.total}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </article>
-            <article className="desk-overview-panel">
-              <div className="section-heading">
-                <h2>Today - overview</h2>
-              </div>
-              <div className="desk-stat-row" aria-label="Publishing desk summary">
-                <span><strong>{drafts.filter((draft) => draft.status === "packaged").length}</strong><small>Scheduled</small></span>
-                <span><strong>{reviewDrafts.length}</strong><small>Due for review</small></span>
-                <span className="alert"><strong>{responseDueCount}</strong><small>Action required</small></span>
-              </div>
-              <dl className="desk-next-window">
-                <div>
-                  <dt>Next window</dt>
-                  <dd>14:00 - 16:00</dd>
-                </div>
-                <div>
-                  <dt>Latest post</dt>
-                  <dd>{latestPublished ? formatDate(latestPublished.published_at ?? latestPublished.created_at) : "No publication"}</dd>
-                </div>
-              </dl>
-            </article>
-          </section>
-          <section className="publishing-ledger-calendar" aria-label="Publishing ledger">
-            <div className="ledger-calendar-header">
-              <span>Publishing calendar</span>
-              <strong>{weekLabel}</strong>
-              <button type="button" onClick={selectCurrentWindow}>Today</button>
-            </div>
-            <div className="week-grid">
-              <div className="time-head" />
-              {weekDays.map((day) => <div className="day-head" key={day}>{day}</div>)}
-              {timeSlots.map((slot, slotIndex) => (
-                <Fragment key={slot}>
-                  <div className="time-cell">{slot}</div>
-                  {weekDays.map((day, dayIndex) => {
-                    const item = scheduleItems.find((candidate) => candidate.slotIndex === slotIndex && candidate.dayIndex === dayIndex);
-                    return (
-                      <div className="ledger-cell" key={`${slot}-${day}`}>
-                        {item && (
-                          <button
-                            className={`ledger-post ledger-post-${item.tone.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
-                            type="button"
-                            onClick={() => {
-                              if (item.eventId) {
-                                setSelectedEventId(item.eventId);
-                                setDossierOpen(true);
-                              } else {
-                                navigate("/drafts");
-                              }
-                            }}
-                          >
-                            <span className="platform-cell">
-                              <span className={`platform-mark ${platformClass(item.platform)}`}>{platformIcon(item.platform, 14)}</span>
-                              <span>{platformLabel(item.platform)}</span>
-                            </span>
-                            <strong>{item.title}</strong>
-                            <small>{item.detail}</small>
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </Fragment>
-              ))}
-            </div>
-          </section>
-          <section className="review-queue-strip" aria-label="Review list">
-            <div className="section-heading">
-              <h2>Review Desk ({reviewDrafts.length})</h2>
-              <button type="button" onClick={() => navigate("/drafts")}>View all</button>
-            </div>
-            <div className="review-card-row">
-              {reviewDrafts.length === 0 ? <EmptyState title="Review list clear" body="No draft needs review." /> : reviewDrafts.map((draft, index) => (
-                <button className="review-mini-card" key={draft.id} type="button" onClick={() => navigate("/drafts")}>
-                  {draft.asset?.id ? <img src={`${apiBaseUrl()}/api/assets/${draft.asset.id}/file`} alt="" /> : <span aria-hidden="true" />}
-                  <strong><span className={`platform-inline ${platformClass(draft.variants?.[0]?.platform)}`}>{platformIcon(draft.variants?.[0]?.platform, 14)}{platformLabel(draft.variants?.[0]?.platform)}</span></strong>
-                  <small>{agencyFacingPackageTitle(draft.title, characterNames.get(draft.character_id))}</small>
-                  <span className="review-due">Due: Today, {String(10 + index * 2).padStart(2, "0")}:00</span>
-                  <em>{draft.status === "needs_review" ? "Review" : draft.status.replaceAll("_", " ")}</em>
-                </button>
-              ))}
-            </div>
-          </section>
-          <details className="recent-runs-table publication-technical-audit">
-            <summary>
-              <span>Technical audit</span>
-              <strong>Recent production activity</strong>
-            </summary>
-            <table>
-              <thead><tr><th>Source</th><th>Status</th><th>Talent</th><th>Pipeline</th><th>Trigger</th><th>Started</th><th>Duration</th><th /></tr></thead>
-              <tbody>
-                {recentRows.map((draft, index) => (
-                  <tr key={draft.id}>
-                    <td>{shortRunId(draft.run_id ?? draft.id)}</td>
-                    <td>{draft.status.replaceAll("_", " ")}</td>
-                    <td>{shortRunId(draft.character_id)}</td>
-                    <td>{draft.variants?.[0]?.post_format ?? "Content cycle"}</td>
-                    <td>{index % 2 === 0 ? "Schedule" : "Manual"}</td>
-                    <td>{formatDate(draft.created_at)}</td>
-                    <td>00:0{index + 1}:4{index}</td>
-                    <td>
-                      {draft.run_id ? (
-                        <button className="row-action" type="button" aria-label={`Open production log ${shortRunId(draft.run_id)}`} onClick={() => navigate(`/runs/${draft.run_id}`)}><Command aria-hidden="true" size={16} weight="regular" /></button>
-                      ) : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
-        </div>
-        <aside className="publication-dossier-panel">
-          <div className="dossier-heading">
-            <span>Publication dossier</span>
-            <div className="dossier-heading-actions">
-              <button type="button" aria-label="Previous publication" onClick={() => goToEvent(-1)}><CaretLeft aria-hidden="true" size={16} weight="bold" /></button>
-              <button type="button" aria-label="Next publication" onClick={() => goToEvent(1)}><CaretRight aria-hidden="true" size={16} weight="bold" /></button>
-              <button type="button" aria-label="Close dossier" onClick={() => setDossierOpen(false)}><XIcon aria-hidden="true" size={16} weight="bold" /></button>
-            </div>
-          </div>
-          {!selectedEvent ? <EmptyState title="No event selected" body="Select a publication event to log response." /> : (
-            <div className="calendar-dossier">
-              <div className="dossier-platform-row">
-                <span className={`platform-mark ${platformClass(selectedEvent.platform)}`}>{platformIcon(selectedEvent.platform)}</span>
-                <strong>{platformLabel(selectedEvent.platform)} Post</strong>
-                <em>{selectedEvent.status.replaceAll("_", " ")}</em>
-              </div>
-              <div className={selectedAsset?.mime_type?.includes("svg") ? "dossier-media dossier-media-generated" : "dossier-media"}>
-                {dossierImageUrl ? <img src={dossierImageUrl} alt={safeAssetAltText(selectedVariant?.alt_text, selectedPlacementTitle)} /> : <span>VA</span>}
-              </div>
-              <h2>{selectedDraft ? selectedPlacementTitle : selectedEvent.live_url ? "Live post" : "Ledger entry"}</h2>
-              <p>{selectedPlacementCaption ?? selectedEvent.notes ?? "No notes recorded."}</p>
-              <dl className="profile-facts calendar-facts">
-                <div><dt>Talent</dt><dd>{selectedTalentName}</dd></div>
-                <div><dt>Format</dt><dd>{(selectedVariant?.post_format ?? "single image").replaceAll("_", " ")}</dd></div>
-                <div><dt>Tags</dt><dd>{selectedVariant?.hashtags ?? "None"}</dd></div>
-                <div><dt>Status</dt><dd>{selectedEvent.status.replaceAll("_", " ")}</dd></div>
-              </dl>
-              <div className="approval-stack">
-                <div><span className="approval-dot done" /><strong>Content Review</strong><small>{formatDate(selectedEvent.created_at)}</small></div>
-                <div><span className="approval-dot" /><strong>Brand Review</strong><small>Pending</small></div>
-                <div><span className="approval-dot" /><strong>Publish Approval</strong><small>Pending</small></div>
-              </div>
-              <div className="draft-primary-actions dossier-actions">
-              <button className="primary-action" type="button" onClick={canLogResponse ? submitFeedback : () => navigate("/drafts")} disabled={!selectedEvent.id}>
-                  {canLogResponse ? "Log Audience Response" : "Open Review Desk"}
-                </button>
-                {canLogResponse && <button type="button" onClick={() => navigate(`/feedback?eventId=${selectedEvent.id}`)}>Open Audience Response</button>}
-                <button type="button" onClick={runReflection} disabled={!latestFeedbackId}>Debrief Audience Response</button>
-              </div>
-              <details className="raw-details publication-dossier-audit">
-                <summary>Technical audit</summary>
-                <dl className="profile-facts calendar-facts">
-                  <div><dt>Source log</dt><dd>{shortRunId(selectedDraft?.run_id ?? selectedEvent.draft_id)}</dd></div>
-                  <div><dt>Draft</dt><dd>{shortRunId(selectedEvent.draft_id)}</dd></div>
-                </dl>
-              </details>
-            </div>
-          )}
-        </aside>
-      </section>
-    </>
-  );
-}
-
 function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; navigate: (path: string) => void; title?: string }) {
   const [events, setEvents] = useState<PublishingEvent[]>([]);
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -7125,17 +5532,17 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
   const [error, setError] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState<string | null>(null);
   const [feedbackForm, setFeedbackForm] = useState({
-    impressions: "1200",
-    reach: "900",
-    likes: "80",
-    comments: "12",
-    shares: "7",
-    saves: "18",
-    profileVisits: "20",
-    followsGained: "4",
-    qualitativeNotes: "Audience response stayed aligned with the character premise.",
-    topComments: "Consistent, useful, and visually clear.",
-    operatorJudgment: "Repeat this direction with tighter variation."
+    impressions: "",
+    reach: "",
+    likes: "",
+    comments: "",
+    shares: "",
+    saves: "",
+    profileVisits: "",
+    followsGained: "",
+    qualitativeNotes: "",
+    topComments: "",
+    operatorJudgment: ""
   });
   const characterIdsKey = data.characters.map((character) => character.id).sort().join(",");
 
@@ -7315,6 +5722,11 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
     }
   }
 
+  if (data.board && !data.board.events.some(event => event.published_at)) {
+    return <section className="va-page"><header className="va-header"><h1>Audience</h1></header>
+      <div className="va-panel va-padding"><h2>No live posts yet</h2>
+      <button onClick={() => navigate("/calendar")}>View publishing</button></div></section>;
+  }
   return (
     <>
       <header className="topbar page-heading">
@@ -7324,7 +5736,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
       </header>
       {message && <div className="notice">{message}</div>}
       {error && <div className="notice error">{error}</div>}
-      <StageHandoff data={data} stageId="feedback" navigate={navigate} />
+
       <section className="feedback-command audience-command" aria-label="Audience command">
         {selectedDebrief && (
           <article>
@@ -8663,7 +7075,7 @@ function EmptyState({ title, body }: { title: string; body: string }) {
 }
 
 export function App() {
-  const { path, navigate } = usePath();
+  const { path, navigate, url } = usePath();
   const { data, loading, error } = useAppData();
   const runDetailMatch = path.match(/^\/runs\/([^/]+)$/);
   const characterDetailMatch = path.match(/^\/characters\/([^/]+)$/);
@@ -8686,7 +7098,7 @@ export function App() {
       return <CharactersPage data={data} loading={loading} error={error} navigate={navigate} />;
     }
     if (characterLifeMatch) {
-      return <LifePage characterId={characterLifeMatch[1]} navigate={navigate} />;
+      return <LifePage recipes={data.board?.recipes} characterId={characterLifeMatch[1]} navigate={navigate} />;
     }
     if (characterDetailMatch) {
       return <CharacterProfilePage characterId={characterDetailMatch[1]} data={data} navigate={navigate} />;
@@ -8695,7 +7107,9 @@ export function App() {
       return <SettingsPage data={data} navigate={navigate} />;
     }
     if (path === "/prompt-studio") {
-      return <PromptStudioPage data={data} navigate={navigate} />;
+      const route = readPromptRouteState();
+      const ready = data.board && (!route.briefId || data.board.briefs.some(b => b.id === route.briefId)) && (!route.recipeId || data.board.recipes.some(r => r.id === route.recipeId));
+      return <PromptStudioPage key={ready ? "ready" : "pending"} data={data} navigate={navigate} />;
     }
     if (path === "/assets" || path === "/library") {
       return <AssetLibraryPage data={data} navigate={navigate} />;
@@ -8721,7 +7135,11 @@ export function App() {
 
   return (
     <AppShell data={data} error={error} path={path} navigate={navigate}>
-      {content}
+      <Fragment key={url}>{content}</Fragment>
     </AppShell>
   );
 }
+
+export type { AppData, CharacterDetail, ContentBrief, PromptRecipe, Draft, ImageAsset,
+ ActivityCandidate, ReviewDecisionPacket, RunSummary, PublishingEvent, PlatformVariant };
+export { displayModelName, workModeActive, postJson, patchJson, runTypeLabel };

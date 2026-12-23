@@ -436,6 +436,7 @@ export class LifeService {
     if (!current) throw new Error(`Experience not found: ${id}`);
     const status = decision === "approved" ? "approved" : "cancelled";
     if (current.status === status) return current;
+    if (current.status !== "proposed") throw new Error("This experience has already been reviewed.");
     const updated = updateExperience(this.db, id, { status });
     if (current.planningRunId) {
       this.runs.recordRunDecision(
@@ -448,6 +449,7 @@ export class LifeService {
         `Experience ${decision}.`,
         { experienceId: id },
       );
+      this.runs.completeRun(current.planningRunId, `Experience ${decision}.`);
     }
     return updated;
   }
@@ -477,6 +479,7 @@ export class LifeService {
     if (!["approved", "ready"].includes(scene.status))
       throw new Error("Approve the scene before creating a booking.");
     const experience = getExperience(this.db, scene.experienceId)!;
+    if (!["approved", "producing"].includes(experience.status)) throw new Error("Bookings require an approved, open experience.");
     const arc = getLifeArc(this.db, experience.lifeArcId)!;
     const character = ensureCharacter(this.db, experience.characterId);
     const context = buildLifeContext(this.db, character.id);
@@ -506,6 +509,7 @@ export class LifeService {
       captionAngle: experience.continuityRationale,
       disclosureFlags: "synthetic media disclosure",
       desiredOutputs: "Identity-consistent editorial image and caption",
+      photographyProfileId: photographyProfile.id,
       body: {
         source: "life_engine",
         arcId: arc.id,
@@ -660,6 +664,7 @@ export class LifeService {
         "Only an approved or producing experience can be completed.",
       );
     const selected = input.selectedAssetIds ?? [];
+    if (selected.length && input.undocumented) throw new Error("Choose photos or private completion, not both.");
     if (!selected.length && !input.undocumented)
       throw new Error(
         "Select identity-approved documentary evidence or mark the experience undocumented.",

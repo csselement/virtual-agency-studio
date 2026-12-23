@@ -25,6 +25,7 @@ import { registerPhotographyRoutes } from "./photography/routes";
 import { seedDefaultPhotographyProfile } from "./photography/profiles";
 import { migratePhotographyDatabase } from "./photography/schema";
 import {
+  getActivityCandidate, getContentBrief, getPromptRecipe, listReferenceImages,
   getCharacterDetail,
   getRun,
   activateComfyWorkflowForTier,
@@ -180,7 +181,7 @@ export function buildApp(config: ApiConfig) {
     const candidateProductionAssets = productionAssets.filter((asset) => asset.status === "candidate");
     const rawProductionAssets = productionAssets.filter((asset) => asset.status === "raw_generation");
     const approvedAssets = assets.filter((asset) => asset.status === "approved_post_asset" || asset.status === "approved_reference");
-    const reviewDrafts = drafts.filter((draft) => draft.status === "needs_review");
+    const reviewDrafts = drafts.filter((draft) => ["needs_review", "changes_requested"].includes(draft.status));
     const publishReadyDrafts = drafts.filter((draft) => draft.status === "approved" || draft.status === "exported");
     const publishedEvents = publishingEvents.filter((event) => event.status === "published" || Boolean(event.published_at));
     const feedbackEventIds = new Set(feedback.map((item) => item.publishing_event_id).filter(Boolean));
@@ -197,6 +198,17 @@ export function buildApp(config: ApiConfig) {
     };
 
     return {
+      board: {
+        stories: db.prepare(`select character_id, title, status, planning_run_id, 'arc' as kind from life_arcs
+          union all select character_id, title, status, planning_run_id, 'experience' as kind from experiences`).all(),
+        assets: assets.map(({original_prompt, negative_prompt, metadata, ...asset}) => asset),
+        drafts, events: publishingEvents, briefs: listContentBriefs(db),
+        recipes: listPromptRecipes(db).map(({recipe, negative_prompt, ...row}) => row),
+        people: characters.map(c => ({
+          ...c, referenceImages: listReferenceImages(db, c.id),
+          identityProposals: pendingIdentityProposals.filter(p => p.character_id === c.id), recentRuns: []
+        }))
+      },
       stages: [
         {
           id: "heartbeat",
@@ -265,7 +277,7 @@ export function buildApp(config: ApiConfig) {
           id: "publishing",
           label: "Publishing",
           path: "/calendar",
-          status: statusFor(publishReadyDrafts.length > 0, drafts.length > 0, publishedEvents.length > 0),
+          status: statusFor(publishReadyDrafts.length > 0, false, publishedEvents.length > 0),
           count: publishReadyDrafts.length + publishedEvents.length,
           detail: publishReadyDrafts.length
             ? `${publishReadyDrafts.length} approved/exported draft${publishReadyDrafts.length === 1 ? "" : "s"} need manual publishing`
@@ -736,6 +748,9 @@ export function buildApp(config: ApiConfig) {
       return reply.code(400).send({ error: "characterId, goal, platformTargets, and contentPillar are required" });
     }
     try {
+      if (request.body.activityCandidateId && getActivityCandidate(db, request.body.activityCandidateId)?.character_id !== request.body.characterId) {
+        throw new Error("Choose an idea belonging to this talent.");
+      }
       const brief = createContentBriefFromInput(db, runService, {
         characterId: request.body.characterId,
         activityCandidateId: request.body.activityCandidateId ?? null,
@@ -766,6 +781,9 @@ export function buildApp(config: ApiConfig) {
       return reply.code(400).send({ error: "characterId, platform, and scene are required" });
     }
     try {
+      if (request.body.contentBriefId && getContentBrief(db, request.body.contentBriefId)?.character_id !== request.body.characterId) {
+        throw new Error("Choose a brief belonging to this talent.");
+      }
       const recipe = composePromptRecipe(db, runService, {
         characterId: request.body.characterId,
         contentBriefId: request.body.contentBriefId ?? null,
@@ -795,6 +813,12 @@ export function buildApp(config: ApiConfig) {
     };
   }>("/api/prompt-recipes/:id/generate-image", async (request, reply) => {
     try {
+      const expected = (request.body as {characterId?:string} | undefined)?.characterId;
+      const recipe = getPromptRecipe(db, request.params.id);
+      if (recipe && ((expected && expected !== recipe.character_id) ||
+        (recipe.content_brief_id && getContentBrief(db, recipe.content_brief_id)?.character_id !== recipe.character_id))) {
+        throw new Error("This setup belongs to another booking. Reopen the brief.");
+      }
       const result = await generateImageFromPromptRecipe(db, config, runService, request.params.id, "", {
         providerOverride: request.body?.providerOverride === "auto" ? undefined : (request.body?.providerOverride as ProviderOverride | undefined),
         overrideReason: request.body?.overrideReason,
@@ -913,9 +937,12 @@ export function buildApp(config: ApiConfig) {
     return { draft };
   });
 
-  app.patch<{ Params: { id: string }; Body: { status?: string; reason?: string } }>("/api/drafts/:id", async (request, reply) => {
+  app.patch<{ Params: { id: string }; Body: { status?: string; reason?: string; version?: string } }>("/api/drafts/:id", async (request, reply) => {
     if (!request.body?.status) return reply.code(400).send({ error: "Draft status is required" });
     try {
+      if (request.body.version && getDraft(db, request.params.id)?.updated_at !== request.body.version) {
+        return reply.code(409).send({error: "The post changed. Refresh to review the latest copy."});
+      }
       return { draft: reviewDraft(db, runService, request.params.id, request.body.status, request.body.reason) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to review draft";
@@ -926,6 +953,7 @@ export function buildApp(config: ApiConfig) {
   app.patch<{
     Params: { variantId: string };
     Body: {
+      version?: string;
       post_format?: string | null;
       caption?: string;
       hashtags?: string | null;

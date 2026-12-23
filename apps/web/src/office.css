@@ -1,0 +1,1237 @@
+/* The existing app styles also consume the three legacy aliases below. */
+:root {
+  --background: #f8f8f8;
+  --surface: #fff;
+  --surface-muted: #f1f1f1;
+  --ink: #191919;
+  --muted: #606060;
+  --line: #e2e2e2;
+  --line-strong: #c4c4c4;
+  --primary: #212121;
+  --strong: #050505;
+  --selected: #eaeaea;
+  --teal: var(--primary);
+  --teal-dark: var(--strong);
+  --green-soft: var(--selected);
+  --positive: #19634b;
+  --positive-soft: #e5f3ec;
+  --amber: #875011;
+  --amber-soft: #fff2df;
+  --red: #aa3b31;
+  --red-soft: #fceeea;
+  --shadow: 0 1px 3px #00000009;
+  --rail: #fff;
+  --on-primary: #fff;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #151515;
+  --surface: #1f1f1f;
+  --surface-muted: #292929;
+  --ink: #f4f4f4;
+  --muted: #bcbcbc;
+  --line: #393939;
+  --line-strong: #595959;
+  --primary: #ededed;
+  --strong: #fff;
+  --selected: #313131;
+  --positive: #95dfc4;
+  --positive-soft: #203e33;
+  --amber: #f3c685;
+  --amber-soft: #463528;
+  --red: #ffb39e;
+  --red-soft: #4d302b;
+  --shadow: none;
+  --rail: #191919;
+  --on-primary: #151515;
+}
+html {
+  scroll-padding-block: 16px 86px;
+}
+body {
+  background: var(--background);
+  color: var(--ink);
+  line-height: 1.55;
+}
+::selection {
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+}
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+button,
+input,
+textarea,
+select {
+  accent-color: var(--primary);
+}
+:where(input, select, textarea) {
+  color: var(--ink);
+}
+
+/* Shared Office palette, mapped to the production and Life views. */
+:root {
+  --color-bg: var(--background);
+  --color-rail: var(--ink);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-raised: var(--selected);
+  --color-surface-accent: var(--surface-muted);
+  --color-heading: var(--ink);
+  --color-text: var(--ink);
+  --color-border: var(--line);
+  --color-border-muted: var(--line);
+  --color-border-strong: var(--line-strong);
+  --color-accent: var(--muted);
+  --color-accent-strong: var(--primary);
+  --color-muted: var(--muted);
+  --color-subtle: var(--muted);
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-display: var(--font-sans);
+}
+body,
+#root {
+  background: var(--background);
+  color: var(--ink);
+  min-width: 0;
+}
+.va-shell {
+  --width: 236px;
+  display: grid;
+  grid-template-columns: var(--width) minmax(0, 1fr);
+  min-height: 100dvh;
+  font: 14px/1.5 var(--font-sans);
+  letter-spacing: normal;
+}
+.va-shell * {
+  min-width: 0;
+}
+.va-shell :is(button, input, textarea, select) {
+  font: inherit;
+  letter-spacing: normal;
+  border-radius: 8px;
+  text-transform: none;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  max-width: 100%;
+}
+.va-shell button {
+  padding: 8px 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  min-height: 38px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  cursor: pointer;
+}
+.va-shell button:hover:not(:disabled),
+.va-rail nav a:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
+  transform: none;
+}
+.va-shell :is(.va-primary, button.primary, button[type="submit"].primary) {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.va-shell button.va-primary:hover:not(:disabled) {
+  color: var(--on-primary);
+  background: var(--strong);
+}
+.va-shell button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.va-shell :is(button, a) svg {
+  flex: none;
+  min-width: 16px;
+}
+.va-shell :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.va-shell :is(h1, h2, h3, h4) {
+  font-family: var(--font-sans);
+  color: var(--ink);
+  letter-spacing: -0.025em;
+  text-transform: none;
+  text-wrap: pretty;
+}
+.va-shell h1,
+.va-shell .page-heading h1 {
+  font: 650 30px/1.22 var(--font-sans);
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+.va-shell h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 620;
+}
+.va-shell h3 {
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.va-shell :is(.va-page, .va-menu, .va-dialog) :is(h2, h3, p, small, strong) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.va-shell small,
+.va-page p,
+.va-shell .va-header span {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.va-shell small {
+  font-size: 13px;
+  display: block;
+}
+.va-shell strong {
+  font-weight: 600;
+}
+.va-shell summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.va-shell input:not([type="checkbox"], [type="radio"], [type="range"]),
+.va-shell :is(select, textarea) {
+  width: 100%;
+  padding: 9px 10px;
+  min-height: 40px;
+  border-color: var(--line-strong);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.va-shell textarea {
+  resize: vertical;
+}
+.va-shell :is(input, textarea, select):disabled {
+  opacity: 1;
+  background: var(--surface-muted);
+}
+.va-shell :is(label, .va-fields label) {
+  font: 500 14px/1.5 var(--font-sans);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.va-shell [role="alert"] {
+  background: var(--red-soft);
+  color: var(--red);
+  border-radius: 8px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.va-shell .workspace {
+  display: block;
+  align-self: start;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 1520px;
+  padding: 34px clamp(24px, 3.5vw, 64px) 68px;
+  overflow: visible;
+  background: var(--background);
+  overflow-wrap: anywhere;
+}
+.va-rail {
+  position: sticky;
+  top: 0;
+  z-index: 11;
+  height: 100dvh;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  padding: 26px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow: auto;
+}
+.va-shell .brand {
+  align-items: center;
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 13px;
+  min-height: 48px;
+  text-decoration: none;
+  padding: 0 10px;
+}
+.va-shell .brand-mark {
+  border: 4px solid var(--ink);
+  width: 46px;
+  height: 46px;
+  border-radius: 0;
+  background: transparent;
+}
+.va-shell .brand-copy {
+  display: block;
+  max-width: 122px;
+}
+.va-shell .brand strong {
+  display: block;
+  color: var(--ink);
+  font: 900 14px/1.16 var(--font-sans);
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  max-width: 122px;
+  white-space: normal;
+}
+.va-shell .brand span,
+.va-shell .va-brandline button,
+.va-dock {
+  display: none;
+}
+.va-menu {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+.va-menu footer {
+  margin-top: auto;
+  padding-top: 32px;
+}
+.va-menu nav {
+  display: grid;
+  gap: 3px;
+}
+.va-menu nav p {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 550;
+  padding: 23px 12px 7px;
+}
+.va-rail nav a,
+.va-shell .va-search,
+.va-user {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 41px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  line-height: 1.35;
+}
+.va-rail nav a[aria-current],
+.va-shell .va-row[aria-current],
+.va-shell .va-row[aria-pressed="true"] {
+  background: var(--selected);
+  font-weight: 600;
+}
+.va-rail b,
+.va-search kbd,
+.va-user button {
+  margin-left: auto;
+}
+.va-rail b {
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 20px;
+  min-width: 21px;
+  text-align: center;
+  border-radius: 6px;
+  background: var(--surface-muted);
+}
+.va-shell .va-search {
+  justify-content: flex-start;
+  color: var(--muted);
+  font-weight: 400;
+  background: var(--background);
+}
+.va-search kbd {
+  font: 12px var(--font-sans);
+}
+.va-user {
+  border-radius: 0;
+  padding: 16px 5px 2px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  gap: 9px;
+}
+.va-user span {
+  width: 33px;
+  height: 33px;
+  border-radius: 50%;
+  background: var(--selected);
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 12px;
+  flex: none;
+}
+.va-user small {
+  font-size: 11px;
+}
+.va-shell .va-user button,
+.va-shell .va-brandline button,
+.va-shell .va-toolbar button,
+.va-shell .va-section button,
+.va-shell .va-next button {
+  background: transparent;
+  border: 0;
+  padding: 5px;
+}
+.va-dialog {
+  position: fixed;
+  top: 10vh;
+  bottom: auto;
+  margin-inline: auto;
+  width: min(540px, 94vw);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0;
+  box-shadow: 0 18px 60px #0002;
+}
+.va-dialog::backdrop {
+  background: #0005;
+}
+.va-dialog > div:last-child {
+  max-height: 60dvh;
+  overflow: auto;
+  padding: 8px;
+}
+.va-dialog .va-toolbar {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.va-dialog .va-toolbar input:not([type="checkbox"]) {
+  border: 0;
+  background: none;
+}
+.va-header,
+.va-section,
+.va-actions,
+.va-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.va-header {
+  margin: 0 0 28px;
+  min-height: 40px;
+}
+.va-header button,
+.va-person button,
+.va-section button {
+  margin-left: auto;
+}
+.va-header span {
+  padding-top: 5px;
+}
+.va-briefing {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 26px;
+  background: var(--selected);
+  border-radius: 14px;
+  margin: 0 0 32px;
+}
+.va-briefing > img {
+  width: 112px;
+  height: 112px;
+  object-fit: cover;
+  object-position: 50% 30%;
+  border-radius: 10px;
+  flex: none;
+}
+.va-shell .va-briefing h2 {
+  font-size: clamp(23px, 2vw, 30px);
+  line-height: 1.23;
+  letter-spacing: -0.035em;
+  margin-bottom: 7px;
+}
+.va-next {
+  width: 32%;
+  flex: none;
+  margin-left: auto;
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  padding-left: 26px;
+  border-left: 1px solid var(--line-strong);
+}
+.va-shell .va-next button {
+  padding: 6px 0 0;
+  min-height: 30px;
+  font-weight: 650;
+}
+.va-shell .va-next button:hover:not(:disabled),
+.va-shell .va-section button:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+.va-columns,
+.va-split {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.8fr) minmax(264px, 1fr);
+  gap: clamp(20px, 3vw, 48px);
+}
+.va-section {
+  min-height: 38px;
+  margin: 0 0 10px;
+}
+.va-shell .va-section button {
+  color: var(--muted);
+  font-size: 13px;
+}
+.va-shell .va-side .va-section:not(:first-child),
+.va-shell .va-side > h2:not(:first-child) {
+  margin-top: 24px;
+}
+.va-shell .va-side > h2,
+.va-shell .va-columns > div > h2 {
+  margin-bottom: 14px;
+}
+.va-panel,
+.va-shell
+  :is(
+    .life-now-card,
+    .life-section,
+    .life-planner-panel,
+    .life-onboarding,
+    .life-continuity-panel,
+    .life-profile-details,
+    .status-panel,
+    .machine-room,
+    .identity-hero,
+    .asset-card,
+    .character-card,
+    .roster-card,
+    .settings-preview,
+    .ops-hero
+  ) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.va-padding {
+  padding: clamp(16px, 2vw, 26px);
+  display: grid;
+  gap: 16px;
+}
+.va-tabs {
+  display: flex;
+  align-items: center;
+  gap: 19px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--line);
+}
+.va-panel > .va-tabs {
+  padding: 0 18px;
+}
+.va-shell .va-tabs button {
+  padding: 13px 1px;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  flex: none;
+  color: var(--muted);
+  gap: 7px;
+  font-size: 13px;
+}
+.va-shell .va-tabs button[aria-pressed="true"] {
+  border-color: var(--ink);
+  font-weight: 600;
+  color: var(--ink);
+}
+.va-tabs span {
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 6px;
+  background: var(--surface-muted);
+  border-radius: 5px;
+}
+.va-shell .va-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 13px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  padding: 15px 18px;
+  min-height: 54px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.va-shell .va-row + .va-row {
+  border-top: 1px solid var(--line);
+}
+.va-shell .va-row:first-child {
+  border-radius: 12px 12px 0 0;
+}
+.va-shell .va-row:last-child {
+  border-radius: 0 0 12px 12px;
+}
+.va-shell .va-row :is(strong, small) {
+  display: block;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.va-shell .va-row small {
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.va-row img,
+.va-person img {
+  height: 52px;
+  width: 46px;
+  border-radius: 7px;
+  object-fit: cover;
+  object-position: 50% 30%;
+  flex: none;
+  background: var(--surface-muted);
+}
+.va-shell .va-side .va-row {
+  padding: 13px 3px;
+}
+.va-side .va-row img {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.va-row > svg:last-child,
+.va-row > small:last-child,
+.va-row > .va-tag {
+  margin-left: auto;
+  flex: none;
+}
+.va-shell .va-row > small:last-child {
+  margin-left: auto;
+}
+.va-row > svg:last-child {
+  color: var(--muted);
+}
+.va-tag,
+.va-note {
+  background: var(--amber-soft);
+  color: var(--amber);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.va-note {
+  padding: 12px;
+  font-size: 14px;
+}
+.va-fields,
+.va-fields label {
+  display: grid;
+  gap: 16px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.va-fields label {
+  gap: 6px;
+}
+.va-fields details[open] {
+  display: grid;
+  gap: 10px;
+}
+.va-fields details[open] > summary {
+  margin-bottom: 10px;
+}
+.va-fields button {
+  justify-self: start;
+}
+.va-fields .va-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.va-fields .va-check input {
+  width: 17px;
+  height: 17px;
+}
+.va-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.va-review > .va-tabs {
+  margin-bottom: 20px;
+}
+.va-split {
+  grid-template-columns: minmax(275px, 1fr) minmax(0, 1.8fr);
+  gap: 20px;
+}
+.va-list {
+  position: sticky;
+  top: 18px;
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
+}
+.va-preview {
+  display: grid;
+  gap: 10px;
+}
+.va-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: clamp(240px, 43vh, 620px);
+  object-fit: contain;
+  border-radius: 9px;
+  background: var(--surface-muted);
+}
+.va-shell .va-copy {
+  font-size: 16px;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.va-shell .life-now-card--primary {
+  background: var(--selected);
+  color: var(--ink);
+}
+.va-shell .life-now-card--primary :is(span, p, small) {
+  color: var(--muted);
+}
+.va-shell .life-meter-list label {
+  grid-template-columns: max-content minmax(20px, 1fr) auto;
+  gap: 8px;
+  font-size: 13px;
+}
+.va-shell .life-now-card strong {
+  font-size: 20px;
+}
+.va-shell .life-now-card p {
+  line-height: 1.5;
+}
+.va-shell .life-now-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 14px;
+}
+.va-shell .life-workbench {
+  grid-template-columns: 1.5fr 1fr;
+  gap: 18px;
+}
+.va-shell .life-scene-grid,
+.va-shell .life-memory-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.va-shell .life-now-card,
+.va-shell .life-planner-panel,
+.va-shell .life-continuity-panel,
+.va-shell .life-section {
+  padding: 20px;
+  min-height: auto;
+}
+.va-shell .life-heading h1 {
+  margin: 10px 0;
+}
+.va-shell .life-experience,
+.va-shell .life-decision-card,
+.va-shell .life-scene-card {
+  border-radius: 9px;
+  background: var(--background);
+}
+.va-shell .page-heading {
+  padding: 0 0 20px;
+  margin-bottom: 0;
+  border: 0;
+  flex-wrap: wrap;
+}
+.va-shell :is(.topbar, .page-heading) {
+  background: transparent;
+}
+.va-shell a {
+  color: var(--ink);
+}
+.va-shell .skip-link {
+  color: var(--on-primary);
+}
+.va-shell .workspace :is(img, video) {
+  max-width: 100%;
+}
+.va-shell .workspace pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1140px) {
+  .va-shell {
+    --width: 206px;
+  }
+  .va-shell .workspace {
+    padding: 24px;
+  }
+  .va-shell .brand {
+    padding: 0 4px;
+    gap: 10px;
+  }
+  .va-briefing {
+    gap: 16px;
+    padding: 20px;
+  }
+  .va-next {
+    padding-left: 16px;
+  }
+  .va-briefing > img {
+    width: 84px;
+    height: 90px;
+  }
+  .va-columns {
+    grid-template-columns: minmax(0, 1.6fr) minmax(214px, 1fr);
+    gap: 20px;
+  }
+  .va-shell .va-row {
+    padding: 12px;
+    gap: 10px;
+  }
+  .va-shell .va-tag {
+    font-size: 11px;
+    max-width: 90px;
+  }
+  .va-shell .life-now-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 940px) {
+  .va-shell {
+    display: block;
+  }
+  .va-rail {
+    position: sticky;
+    top: 0;
+    display: block;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    overflow: visible;
+  }
+  .va-brandline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 16px;
+  }
+  .va-shell .brand {
+    margin-right: auto;
+    grid-template-columns: 34px 1fr;
+    min-height: 38px;
+    padding: 0;
+  }
+  .va-shell .brand-mark {
+    height: 34px;
+    width: 34px;
+    border-width: 3px;
+  }
+  .va-shell .brand strong {
+    font-size: 10px;
+    letter-spacing: 2px;
+    max-width: 82px;
+  }
+  .va-shell .va-brandline button {
+    display: inline-flex;
+    width: 40px;
+  }
+  .va-menu {
+    display: none;
+    padding: 14px;
+    max-height: calc(100dvh - 126px);
+    overflow: auto;
+  }
+  .va-rail.expanded .va-menu {
+    display: block;
+    position: absolute;
+    inset: 100% 0 auto auto;
+    width: min(380px, 100vw);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: 0 15px 28px #0001;
+  }
+  .va-menu footer {
+    padding-top: 16px;
+  }
+  .va-shell .va-dock {
+    position: fixed;
+    z-index: 10;
+    bottom: 0;
+    inset-inline: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: var(--rail);
+    border-top: 1px solid var(--line);
+    padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+  }
+  .va-dock a {
+    display: grid;
+    gap: 4px;
+    justify-items: center;
+    text-decoration: none;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .va-dock a[aria-current] {
+    color: var(--ink);
+    font-weight: 650;
+  }
+  .va-dock b {
+    display: none;
+  }
+  .va-shell .workspace {
+    padding-bottom: 110px;
+  }
+  .va-list {
+    top: 78px;
+    max-height: calc(100dvh - 160px);
+  }
+  html {
+    scroll-padding-top: 75px;
+  }
+}
+@media (max-width: 740px) {
+  .va-shell .workspace {
+    padding: 20px 16px 110px;
+  }
+  .va-shell h1,
+  .va-shell .page-heading h1 {
+    font-size: 26px;
+  }
+  .va-header {
+    gap: 4px 10px;
+    margin-bottom: 20px;
+  }
+  .va-header span {
+    order: 3;
+    flex-basis: 100%;
+    padding: 0;
+  }
+  .va-shell .va-header button {
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+  .va-briefing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 15px;
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .va-briefing > img {
+    width: 68px;
+    height: 74px;
+  }
+  .va-briefing > div:first-child {
+    grid-column: 1/-1;
+  }
+  .va-shell .va-briefing h2 {
+    font-size: 21px;
+    margin-bottom: 4px;
+  }
+  .va-shell .va-briefing p {
+    font-size: 13px;
+  }
+  .va-next {
+    grid-column: 1/-1;
+    width: 100%;
+    padding: 12px 0 0;
+    border: 0;
+    border-top: 1px solid var(--line-strong);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .va-next small {
+    display: none;
+  }
+  .va-next strong {
+    font-size: 13px;
+  }
+  .va-shell .va-next button {
+    margin-left: auto;
+    flex: none;
+    max-width: 48%;
+    padding: 0;
+  }
+  .va-columns,
+  .va-split,
+  .va-shell .life-workbench,
+  .va-shell .life-now-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .va-list {
+    position: static;
+    max-height: none;
+  }
+  .va-review:not(.is-detail) .va-split article,
+  .va-review.is-detail .va-list,
+  .va-review.is-detail > .va-tabs {
+    display: none;
+  }
+  .va-shell .va-panel > .va-tabs {
+    padding: 0 12px;
+  }
+  .va-shell .va-tabs {
+    gap: 16px;
+  }
+  .va-shell .va-tabs button {
+    font-size: 13px;
+  }
+  .va-shell .va-row {
+    padding: 14px 12px;
+    gap: 10px;
+  }
+  .va-shell .va-row strong {
+    font-size: 14px;
+  }
+  .va-shell .va-row small {
+    font-size: 12px;
+  }
+  .va-row img {
+    width: 41px;
+    height: 50px;
+  }
+  .va-shell .va-tag {
+    max-width: 80px;
+    text-align: center;
+  }
+  .va-shell
+    .life-page
+    :is(.life-section, .life-now-card, .life-planner-panel, .life-continuity-panel, .life-onboarding) {
+    padding: 15px;
+  }
+  .va-shell .workspace :is(input, textarea, select) {
+    font-size: 16px !important;
+  }
+  .va-pair {
+    grid-template-columns: 1fr;
+  }
+  .va-shell .workspace :is(.section-heading, .life-heading, .life-experience-header) {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .va-shell .workspace .page-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .va-shell .va-person button {
+    margin-left: 0;
+  }
+}
+
+.va-shell .workspace > .va-toolbar {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(140px, 220px) auto;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.va-shell .va-evidence button {
+  display: flex;
+  justify-content: flex-start;
+  margin: 8px 0;
+  width: 100%;
+}
+.va-shell .va-evidence img {
+  width: 52px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.va-shell .va-evidence label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.va-shell .life-page,
+.va-shell .workspace .life-heading {
+  margin-inline: 0;
+  width: 100%;
+}
+.va-shell .life-page .life-heading {
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0;
+}
+.va-shell .workspace .page-heading {
+  margin-inline: 0;
+  width: 100%;
+}
+.va-shell .workspace .button-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.va-shell .workspace .primary-action {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+.va-shell .production-options {
+  margin-bottom: 20px;
+}
+.va-shell .asset-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  gap: 18px;
+}
+.va-shell .asset-workbench > .asset-controls {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 8px;
+}
+.va-shell .asset-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.va-shell .asset-workbench > .asset-grid-panel {
+  grid-column: 1;
+}
+.va-shell .asset-workbench > .asset-detail-panel {
+  grid-column: 2;
+  scroll-margin-top: 85px;
+}
+.va-shell .asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(138px, 100%), 1fr));
+  gap: 12px;
+}
+.va-shell .asset-grid .asset-card,
+.va-shell .character-grid .character-card {
+  display: grid;
+  height: auto;
+  gap: 8px;
+  justify-content: stretch;
+  padding: 8px;
+  text-align: left;
+}
+.va-shell .asset-grid .asset-card img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4/5;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.va-shell .asset-grid .asset-card:is(.selected, :hover),
+.va-shell .character-card.is-selected {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.va-shell .character-grid .character-card {
+  grid-template-columns: 72px minmax(0, 1fr);
+  padding: 12px;
+}
+.va-shell .character-card .thumb {
+  width: 72px;
+  height: 90px;
+}
+.va-shell .asset-lane {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.va-shell .asset-lane button {
+  font-size: 13px;
+  padding: 6px 10px;
+  min-height: 32px;
+}
+.va-shell .asset-lane .selected {
+  background: var(--selected);
+}
+.va-shell .asset-detail > img {
+  width: 100%;
+  height: auto;
+  max-height: 54dvh;
+  object-fit: contain;
+  background: var(--surface-muted);
+}
+.va-shell :is(.asset-controls, .asset-grid-panel, .asset-detail-panel) {
+  align-self: start;
+  padding: 16px;
+  min-height: 0;
+}
+.va-shell .va-brandline .brand-mark {
+  border-radius: 0 !important;
+}
+@media (max-height: 760px) and (min-width: 941px) {
+  .va-rail {
+    padding-top: 20px;
+    gap: 14px;
+  }
+  .va-menu nav p {
+    padding-top: 14px;
+  }
+  .va-menu footer {
+    padding-top: 10px;
+  }
+  .va-rail nav a {
+    min-height: 37px;
+    padding-block: 7px;
+  }
+}
+@media (max-width: 940px) {
+  .va-shell .asset-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .va-shell .asset-workbench > .asset-detail-panel {
+    grid-column: 1;
+  }
+  .va-shell .asset-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .va-shell .workspace > .va-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .va-shell .workspace > .va-toolbar input {
+    grid-column: 1/-1;
+  }
+  .va-shell .life-page .life-heading {
+    display: flex;
+    align-items: start;
+  }
+  .va-shell .workspace > .page-heading,
+  .va-shell .workspace .life-heading {
+    padding-inline: 0;
+  }
+  .va-shell .asset-lane button {
+    flex: 1;
+  }
+  .va-shell .asset-filter-grid {
+    gap: 8px;
+  }
+}

@@ -185,6 +185,7 @@ export interface AssetAnalysisSummary {
 }
 
 export interface DraftSummary {
+  revisionNote?: string | null;
   id: string;
   character_id: string;
   run_id: string | null;
@@ -1551,6 +1552,9 @@ export function getDraft(db: AppDatabase, draftId: string): DraftSummary | undef
   if (!row) return undefined;
   const draft = parseDraft(row);
   draft.asset = draft.asset_id ? getAsset(db, draft.asset_id) ?? null : null;
+  if (draft.status === "changes_requested" && draft.run_id) {
+    draft.revisionNote = listRunDecisions(db, draft.run_id).filter(d => d.decision === "draft.changes_requested").at(-1)?.rationale;
+  }
   draft.variants = listPlatformVariants(db, draft.id);
   draft.packages = listPublishingPackages(db, draft.id);
   draft.publishingEvents = listPublishingEvents(db, draft.id);
@@ -1647,10 +1651,16 @@ export function listPlatformVariants(db: AppDatabase, draftId: string): Platform
 export function updatePlatformVariant(
   db: AppDatabase,
   variantId: string,
-  input: Partial<Pick<PlatformVariantSummary, "post_format" | "caption" | "hashtags" | "alt_text" | "disclosure_text" | "ai_generated_flag" | "paid_partnership_flag" | "brand_content_flag" | "notes" | "status">>
+  input: Partial<Pick<PlatformVariantSummary, "post_format" | "caption" | "hashtags" | "alt_text" | "disclosure_text" | "ai_generated_flag" | "paid_partnership_flag" | "brand_content_flag" | "notes" | "status">> & {version?: string}
 ): PlatformVariantSummary {
   const current = getPlatformVariant(db, variantId);
   if (!current) throw new Error(`Platform variant not found: ${variantId}`);
+  const draft = getDraft(db, current.draft_id);
+  if (!draft || ["rejected", "published"].includes(draft.status)) throw new Error("Closed posts cannot be edited.");
+  if (input.version && draft.updated_at !== input.version) throw new Error("This post changed. Reload before editing.");
+  const keys = ["post_format", "caption", "hashtags", "alt_text", "disclosure_text", "ai_generated_flag", "paid_partnership_flag", "brand_content_flag", "notes", "status"] as const;
+  if (!keys.some(key => input[key] != null && (current[key] ?? "") !== input[key])) return current;
+  if (input.caption !== undefined && !input.caption.trim()) throw new Error("Enter a caption.");
   db.prepare(
     `update platform_variants set post_format = ?, caption = ?, hashtags = ?, alt_text = ?, disclosure_text = ?,
      ai_generated_flag = ?, paid_partnership_flag = ?, brand_content_flag = ?, notes = ?, status = ?, updated_at = ? where id = ?`
@@ -1668,6 +1678,14 @@ export function updatePlatformVariant(
     now(),
     variantId
   );
+  db.prepare("update drafts set voice_gate_status = 'needs_human_review', updated_at = ? where id = ?").run(now(), draft.id);
+  if (draft.status === "approved" || draft.status === "exported") {
+    updateDraftStatus(db, draft.id, "needs_review");
+    if (draft.run_id) {
+      updateRunStatus(db, draft.run_id, "needs_review", null);
+      insertRunEvent(db, {runId: draft.run_id, type: "review.required", message: "Edited platform copy requires a new approval.", payload: {variantId}});
+    }
+  }
   return getPlatformVariant(db, variantId)!;
 }
 
