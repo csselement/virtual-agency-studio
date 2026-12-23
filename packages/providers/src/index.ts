@@ -1246,7 +1246,7 @@ export class ComfyUICloudImageGenerationProvider implements ImageGenerationProvi
         const refs=request.referenceImages?.slice(1) ?? [];
         const workflowId=(request.generationManifest?.workflow as {id?:string})?.id;
         if (refs.length!==(library?.length || 1) || refs.length>4 ||
-            (workflowId!=="vas_flux2_klein_library_v1" && workflowId!=="vas_flux2_klein_prop_v1")) throw Error("Library reference mapping missing.");
+            (workflowId!=="vas_flux2_klein_library_v1" && workflowId!=="vas_flux2_klein_prop_v1" && !/^vas_booking_(pro|max|gpt)_v1$/.test(workflowId??""))) throw Error("Library reference mapping missing.");
         for (const [i,ref] of refs.entries()) {
           if (library?.length && library[i].id!==ref.id) throw Error("Reference order mismatch.");
           const uploaded=await uploadComfyReferenceImage(baseUrl,apiKey,ref,ref.conditioning?.());

@@ -1,3 +1,4 @@
+import { captureEstimate, isCaptureModel, type CaptureModel } from "@virtual-agency/shared";
 import { obliquePortrait, directions,singleMug,detailCrops,gazeCrops,edgeCrops,mugOrientation } from "../providers/direction";
 import type { Direction } from "@virtual-agency/providers";
 import sharp from "sharp";
@@ -295,6 +296,13 @@ export async function generateImageFromPromptRecipe(
     identityPackId?: string | null;
     loraModelId?: string | null;
     workflowId?: string | null;
+    capture?: {
+      model: CaptureModel;
+      bookingRunId?: string;
+      retryOf?: string;
+      reason?: string;
+      expectedInput?: string;
+    };
   } = {}
 ) {
   const publicApiHost = config.publicApiHost;
@@ -383,9 +391,21 @@ export async function generateImageFromPromptRecipe(
   const nativeReference = settings.comfyuiCloudBaseUrl.replace(/\/$/,"") === "https://cloud.comfy.org" &&
     !settings.mockProviders && route.providers[0] === "comfyui-cloud" &&
     configured?.id === "comfy_workflow_faceid_instantid_sfw" && !routingInput.loraModelId;
+  const saved = (recipe.recipe as {generationSettings?:{captureModel?:unknown}})?.generationSettings?.captureModel;
+  const selection = routingInput.capture ?? (!recipe.experience_scene_id && !routingInput.loraModelId &&
+    !routingInput.providerOverride && isCaptureModel(saved) ? {model:saved} : undefined);
+  if (selection && (!nativeReference || recipe.experience_scene_id ||
+      settings.comfyuiCloudGenerationPath !== "/api/prompt" || route.blocked)) {
+    const error = "This booking requires the standard Comfy Cloud reference workflow.";
+    runService.failRun(run.id,error);
+    return {run:currentRun(),error};
+  }
   let resolved:ReturnType<typeof resolveContinuity>;
   try {
     resolved = resolveContinuity(recipe.recipe,allReferences);
+    if (nativeReference && (selection?.model ?? "klein") === "klein" && resolved.length > 3) {
+      throw Error("Klein fits three items plus the portrait. Choose another model or remove an item.");
+    }
     if (resolved.length && (!nativeReference || !profileReferenceImage || recipe.experience_scene_id)) {
       throw Error("Library references require a portrait and a supported reference photography setup.");
     }
@@ -396,7 +416,7 @@ export async function generateImageFromPromptRecipe(
   }
   const continuity=resolved.map(r=>r.entry);
   const activeComfyWorkflow = applyPhotographyFinishToWorkflow(
-    nativeReference && configured ? referencePhoto(configured, frame, continuity.map(e=>e.category), !recipe.experience_scene_id && obliquePortrait(recipe.recipe,promptSuffix)) : configured,
+    nativeReference && configured ? referencePhoto(configured, frame, continuity.map(e=>e.category), !recipe.experience_scene_id && obliquePortrait(recipe.recipe,promptSuffix), selection?.model) : configured,
     photographyProfile
   );
   const workflowIdentityMethod = String((activeComfyWorkflow as unknown as Record<string, unknown> | null)?.identity_method ?? "");
@@ -422,7 +442,24 @@ export async function generateImageFromPromptRecipe(
   const propRef=referenceImages.find(r=>r.id===prop?.id);
   const oriented=propRef && prop && shotDirection?.handleSide ?
     await mugOrientation(propRef.path,prop.description,shotDirection.handleSide).catch(()=>undefined):undefined;
+  const loraIdentityPromptAppend = selectedLora
+    ? `IDENTITY LORA: ${String(selectedLora.trigger_token)}. Preserve this trained character identity exactly; vary only the approved scene, expression, pose, and wardrobe.`
+    : "";
+  const renderedPrompt = nativeReference && !recipe.experience_scene_id
+    ? photoPrompt(recipe.recipe, direction, prompt, promptSuffix, continuity)
+    : [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n");
+  const inputHash = createHash("sha256").update(JSON.stringify([renderedPrompt, frame,
+    identityPack?.id, identityPack?.version, inputs.map(r=>[r.id,r.sha256]),shotDirection])).digest("hex");
+  if (selection?.expectedInput && inputHash !== selection.expectedInput) {
+    const error = "Booking inputs changed during verification. Reopen the booking to check the references.";
+    runService.failRun(run.id,error);
+    return {run:currentRun(),error};
+  }
   const generationManifest = {
+    booking: selection ? {
+      model: selection.model, runId: selection.bookingRunId, retryOf: selection.retryOf,
+      reason: selection.reason, inputHash, estimateUsd: captureEstimate(selection.model,continuity.length,frame.aspectRatio==="9:16"),
+    } : undefined,
     frame: nativeReference ? frame : null,
     previewOnly: !identityPack || identityPack.status !== "active",
     configuredWorkflowId: configured?.id,
@@ -474,11 +511,8 @@ export async function generateImageFromPromptRecipe(
     } : null,
     bodyReviewOnly: /full[ -]?body|standing|head to toe/i.test(prompt) && !hasLoraIdentity
   };
-  const loraIdentityPromptAppend = selectedLora
-    ? `IDENTITY LORA: ${String(selectedLora.trigger_token)}. Preserve this trained character identity exactly; vary only the approved scene, expression, pose, and wardrobe.`
-    : "";
   const request = {
-    prompt: nativeReference && !recipe.experience_scene_id ? photoPrompt(recipe.recipe, direction, prompt, promptSuffix, continuity) : [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n"),
+    prompt: renderedPrompt,
     negativePrompt: requiresComfyIdentityReference
       ? [negativePrompt, strictIdentityNegativeAppend].filter(Boolean).join(", ")
       : negativePrompt,
@@ -683,7 +717,7 @@ export async function generateImageFromPromptRecipe(
     } catch (error) {
       const message = error instanceof Error ? error.message : "Image generation failed";
       const updatedJob = updateProviderJob(db, job.id, { status: "failed", response: { error: message } });
-      const fallback = !continuity.length && index < route.providers.length - 1 ? fallbackReason(error) : null;
+      const fallback = !selection && !continuity.length && index < route.providers.length - 1 ? fallbackReason(error) : null;
       lastError = message;
       if (fallback) {
         runService.appendRunEvent(run.id, "provider.fallback", `Falling back after ${provider.name}: ${fallback}`, {
@@ -859,5 +893,7 @@ export async function regenerateAssetFromFixes(db: AppDatabase, config: ApiConfi
   }
   const latest = asset.latestAnalysis;
   const suffix = latest?.suggested_prompt_fixes.length ? `\n\nSUGGESTED FIXES\n${latest.suggested_prompt_fixes.join("\n")}` : "";
-  return generateImageFromPromptRecipe(db, config, runService, asset.prompt_recipe_id, suffix);
+  const prior = (asset.generation_manifest as {booking?:{model?:unknown}})?.booking?.model;
+  return generateImageFromPromptRecipe(db, config, runService, asset.prompt_recipe_id, suffix,
+    isCaptureModel(prior) ? {capture:{model:prior}} : {});
 }

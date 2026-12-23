@@ -1,3 +1,4 @@
+import { captureModels, type CaptureModel } from "@virtual-agency/shared";
 import { blocking, directions, singleMug, obliquePortrait, poseGuidance } from "./direction";
 import { libraryCategories, type LibraryCategory, type ReferenceImage } from "../db/repositories";
 import type { ComfyWorkflowSummary } from "../db/repositories";
@@ -44,6 +45,7 @@ export function referencePhoto(
   frame: ReturnType<typeof frameFor>,
   withProp: boolean | LibraryCategory[] = false,
   angled = false,
+  model: CaptureModel = "klein",
 ): ComfyWorkflowSummary {
   const { width, height } = frame;
   const node = (class_type: string, inputs: Record<string, unknown>) => ({ class_type, inputs });
@@ -59,6 +61,38 @@ export function referencePhoto(
     additional[n+3]=node("ReferenceLatent",{conditioning:[conditioning,0],latent:[String(n+2),0]});
     conditioning=String(n+3);
   });
+  // Replay the benchmark's ordered, independently scaled images. Batching
+  // them would crop differently sized references to a common aspect ratio.
+  if (model !== "klein") {
+    const inputs: Record<string, unknown> = { prompt: "", seed: 0, "model.images.image_1": ["6", 0] };
+    const workflow: Record<string, unknown> = {
+      4: node("LoadImage", { image: "portrait.png" }),
+      6: node("ImageScaleToTotalPixels", {
+        image: ["4", 0], upscale_method: "area", megapixels: angled ? 1.35 : 1, resolution_steps: 16,
+      }),
+      51: node("SaveImage", { images: ["50", 0], filename_prefix: "vas_booking" }),
+    };
+    categories.forEach((_, i) => {
+      const n = 17 + 4 * i;
+      workflow[n] = additional[n];
+      workflow[n+1] = additional[n+1];
+      inputs["model.images.image_" + (i+2)] = [String(n+1), 0];
+    });
+    const gpt = model === "gpt";
+    Object.assign(inputs, gpt ? {
+      model: "gpt-image-2", "model.size": "Custom", "model.custom_width": width,
+      "model.custom_height": height, "model.background": "opaque", "model.quality": "high", n: 1,
+    } : {model: "Flux.2 [" + model + "]", "model.width": width, "model.height": height});
+    workflow[50] = node(gpt ? "OpenAIGPTImageNodeV2" : "Flux2ImageNode", inputs);
+    return {
+      ...source, id: "vas_booking_" + model + "_v1", name: captureModels[model], version: 1,
+      identity_method: "reference_latent", base_model_family: gpt ? "gpt-image-2" : "flux2",
+      workflow_sha256: null, positive_prompt_node: "50", positive_prompt_input: "prompt",
+      negative_prompt_node: null, negative_prompt_input: null, seed_node: "50", seed_input: "seed",
+      reference_image_node: "4", reference_image_input: "image", output_node_ids: ["51"],
+      raw_output_node_ids: [], finished_output_node_ids: [], workflow,
+    };
+  }
   return {
     ...source,
     id: !categories.length ? "vas_flux2_klein_reference_v1" : categories.join() === "prop" ? "vas_flux2_klein_prop_v1" : "vas_flux2_klein_library_v1",

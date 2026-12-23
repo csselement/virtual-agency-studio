@@ -1,3 +1,13 @@
+import {
+  captureModels,
+  captureEstimate,
+  retryOptions,
+  chooseCapture,
+  isCaptureModel,
+  type CaptureChoice,
+  type CaptureModel,
+} from "@virtual-agency/shared";
+import { useBookingShoot } from "./useBookingShoot";
 import { categories, labels, itemCategory, occasionalItem, type Category } from "./Props";
 import { useEffect, useRef, useState } from "react";
 import { checkShot } from "./shotChecks";
@@ -30,7 +40,7 @@ export function Booking({ data, navigate }: View) {
   const route = readPromptRouteState();
   const board = data.board;
   const [phase, setPhase] = useState<"saving" | "generating" | "ideas" | "">("");
-  const busy = !!phase;
+
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -42,7 +52,14 @@ export function Booking({ data, navigate }: View) {
   const [ideas, setIdeas] = useState<ActivityCandidate[]>([]);
   const [engine, setEngine] = useState("");
   const [profiles, setProfiles] = useState<
-    { id: string; name: string; description: string; status: string; isDefault: boolean }[]
+    {
+      id: string;
+      name: string;
+      description: string;
+      status: string;
+      isDefault: boolean;
+      comfyWorkflowId?: string | null;
+    }[]
   >([]);
   const current = board ? resolveBooking(board, route) : null;
   const { person, brief, recipe } = current ?? {};
@@ -69,6 +86,14 @@ export function Booking({ data, navigate }: View) {
   const [angle, setAngle] = useState(brief?.caption_angle ?? "");
   const [saved, setSaved] = useState<ContentBrief | undefined>(brief);
   const [setup, setSetup] = useState<PromptRecipe | undefined>(recipe);
+  const [supported, setSupported] = useState(false);
+  const initialChoice = recipe?.generationSettings?.captureChoice;
+  const [choice, setChoice] = useState<CaptureChoice>(
+    initialChoice === "auto" || isCaptureModel(initialChoice) ? initialChoice : recipe ? "klein" : "auto",
+  );
+  const [retry, setRetry] = useState(recipe ? recipe.generationSettings?.retryOnce === "yes" : true);
+  const progress = useBookingShoot(setup?.id, navigate);
+  const busy = !!phase || progress.inFlight || !!progress.problem;
   const [problemRun, setProblemRun] = useState("");
   const rootBrief = useRef(recipe?.generationSettings?.bookingRoot || brief?.id);
   const [started, setStarted] = useState(false);
@@ -91,6 +116,7 @@ export function Booking({ data, navigate }: View) {
       .then(([p, s]) => {
         if (controller.signal.aborted) return;
         setProfiles(p.profiles);
+        setSupported(s.bookingModels === true);
         setEngine(
           s.settings.mockProviders
             ? "Mock provider"
@@ -239,8 +265,18 @@ export function Booking({ data, navigate }: View) {
     return { category, items, choice, automatic, selectedId, item, description };
   });
   // Reserve one image for the portrait. Never discard an explicit library choice.
-  const cloud = engine === "ComfyUI Cloud · Live";
-  if (cloud && selections.every((s) => s.selectedId)) {
+  const selected = profiles.find((p) => (profile ? p.id === profile : p.isDefault));
+  const cloud =
+    supported &&
+    !life &&
+    !board.simulation &&
+    (!selected?.comfyWorkflowId || selected.comfyWorkflowId === "comfy_workflow_faceid_instantid_sfw");
+  const model = chooseCapture(
+    choice,
+    scene,
+    selections.some((s) => s.category === "prop" && s.item),
+  );
+  if (cloud && model === "klein" && selections.every((s) => s.selectedId)) {
     const optional = (["accessory", "wardrobe", "location", "prop"] as const)
       .map((category) => selections.find((s) => s.category === category && s.automatic))
       .find(Boolean);
@@ -257,6 +293,13 @@ export function Booking({ data, navigate }: View) {
       library[category + "Description"] = description;
     }
   const prop = selections.find((s) => s.category === "prop" && s.item);
+  const libraryCount = selections.filter((s) => s.selectedId).length;
+  const tall = platform.toLowerCase() !== "instagram";
+  const estimate = (m: CaptureModel) => captureEstimate(m, libraryCount, tall);
+  const price = (v: number) => "$" + v.toFixed(3);
+  const alternatives = retryOptions(model);
+  const retryOnce = retry && !!alternatives.length;
+  const total = estimate(model) + Math.max(0, ...alternatives.map(estimate));
   const hasHandle =
     !!prop &&
     /\b(mug|cup)\b/i.test(prop.description) &&
@@ -331,6 +374,7 @@ export function Booking({ data, navigate }: View) {
       photographyProfileId: profile || null,
       generationSettings: {
         ...library,
+        ...(cloud ? { captureChoice: choice, captureModel: model, retryOnce: retryOnce ? "yes" : "no" } : {}),
         bookingRoot: rootBrief.current,
         aspectRatio: target.toLowerCase() === "instagram" ? "4:5" : "9:16",
       },
@@ -355,6 +399,10 @@ export function Booking({ data, navigate }: View) {
     if (!mounted.current) return;
     setProblemRun("");
     setPhase("generating");
+    if (cloud) {
+      await progress.start(target.recipe.id, id, model, retryOnce);
+      return;
+    }
     const result = await postJson<{ asset?: ImageAsset; run: { id: string }; error?: string }>(
       "/api/prompt-recipes/" + target.recipe.id + "/generate-image",
       { characterId: id },
@@ -375,7 +423,6 @@ export function Booking({ data, navigate }: View) {
     preview &&
     (board.enforceIdentity ||
       !person.referenceImages.some((r) => r.role === "legacy_origin" && r.status === "approved"));
-  const selected = profiles.find((p) => (profile ? p.id === profile : p.isDefault));
   const images = setup
     ? board.assets.filter((a) => a.character_id === id && a.prompt_recipe_id === setup.id)
     : [];
@@ -383,10 +430,16 @@ export function Booking({ data, navigate }: View) {
   const showLibrary = !life && !board.simulation && selections.some((s) => s.items.length || s.selectedId);
   const invalid = selections.find((s) => s.selectedId && (!s.item || !s.description.trim()));
   const missingCamera = !!profile && profiles.length > 0 && !selected;
-  const ready = !!scene.trim() && !invalid && !busy && !started && !missingCamera;
+  const overLimit = cloud && model === "klein" && libraryCount > 3;
+  const ready = !!scene.trim() && !invalid && !overLimit && !busy && !started && !missingCamera;
   const locked = busy || life;
-  const activity =
-    phase === "saving" ? "Saving booking…" : phase === "generating" ? "Generating image…" : "Finding ideas…";
+  const activity = progress.inFlight
+    ? "In production…"
+    : phase === "saving"
+      ? "Saving booking…"
+      : phase === "generating"
+        ? "Generating image…"
+        : "Finding ideas…";
   return (
     <section className="va-page shoot">
       <header className="va-header">
@@ -470,6 +523,40 @@ export function Booking({ data, navigate }: View) {
               </label>
             </div>
             {selected && <small className="shoot-camera">{selected.description}</small>}
+            {cloud && (
+              <div className="shoot-model">
+                <label>
+                  Image model
+                  <select value={choice} onChange={(e) => setChoice(e.target.value as CaptureChoice)}>
+                    <option value="auto">Auto · {captureModels[chooseCapture("auto", scene, !!prop)]}</option>
+                    <option value="klein">Klein 9B · Draft</option>
+                    <option value="pro">FLUX.2 Pro · Everyday</option>
+                    <option value="max">FLUX.2 Max · Alternative</option>
+                    <option value="gpt">GPT Image 2 High · Identity &amp; props</option>
+                  </select>
+                </label>
+                <div className="shoot-price" aria-live="polite">
+                  <strong>Est. {price(estimate(model))} per image</strong>
+                  {retryOnce && <span>Up to ~{price(total)} with one retry</span>}
+                </div>
+                {alternatives.length > 0 && (
+                  <label className="shoot-retry">
+                    <input type="checkbox" checked={retry} onChange={(e) => setRetry(e.target.checked)} />
+                    Retry once if verification fails
+                  </label>
+                )}
+                <small>
+                  {retryOnce
+                    ? model === "pro"
+                      ? "Max for direction, GPT Image 2 for other failures. "
+                      : "Retry with " + captureModels[alternatives[0]] + ". "
+                    : model === "gpt"
+                      ? "Review manually if verification fails. "
+                      : ""}
+                  USD estimates exclude checks.
+                </small>
+              </div>
+            )}
             {!life && !board.simulation && (
               <details className="scene-direction">
                 <summary>
@@ -524,10 +611,9 @@ export function Booking({ data, navigate }: View) {
         {showLibrary && (
           <article className="va-panel va-padding shoot-library">
             <h2>Personal library</h2>
-            {cloud && selections.every((s) => s.selectedId) && (
+            {overLimit && (
               <p role="status" className="va-note">
-                Five images including the portrait. FLUX.2 Klein supports up to four references.
-                Set one item to None to stay within that limit.
+                Klein fits three items plus the portrait. Choose another model or set one item to None.
               </p>
             )}
             <fieldset className="va-fields" disabled={locked} onChange={invalidate}>
@@ -598,14 +684,18 @@ export function Booking({ data, navigate }: View) {
                     : "Identity calibrated"}
             </strong>
             <small>
-              {[engine, platform, !life && (platform.toLowerCase() === "instagram" ? "4:5" : "9:16")]
+              {[
+                cloud ? captureModels[model] + " · ~" + price(estimate(model)) : engine,
+                platform,
+                !life && (platform.toLowerCase() === "instagram" ? "4:5" : "9:16"),
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </small>
           </div>
           <div className="va-actions">
             {!setup && !life && (
-              <button disabled={!ready} onClick={() => run(prepare, "saving")}>
+              <button disabled={!ready || !engine} onClick={() => run(prepare, "saving")}>
                 Save booking
               </button>
             )}
@@ -614,7 +704,7 @@ export function Booking({ data, navigate }: View) {
               disabled={!ready || unavailable || !engine}
               onClick={() => run(generate, setup ? "generating" : "saving")}
             >
-              {phase && phase !== "ideas"
+              {progress.inFlight || (phase && phase !== "ideas")
                 ? activity
                 : images.length
                   ? "Generate & check another take"
@@ -625,8 +715,23 @@ export function Booking({ data, navigate }: View) {
           </div>
           {busy && (
             <small role="status">
-              {phase === "generating" ? "Review opens when the image is ready." : activity}
+              {progress.problem ||
+                (progress.inFlight
+                  ? progress.shoot?.message
+                  : phase === "generating"
+                    ? "Starting generation…"
+                    : activity)}
             </small>
+          )}
+          {progress.shoot?.status === "failed" && (
+            <div role="alert">
+              <p>{progress.shoot.message}</p>
+              {progress.shoot.assetId && (
+                <button onClick={() => navigate("/review?item=portfolio:" + progress.shoot?.assetId)}>
+                  Review existing take
+                </button>
+              )}
+            </div>
           )}
           {missingCamera && <p role="alert">Choose an available photography profile.</p>}
           {invalid && (
@@ -635,7 +740,7 @@ export function Booking({ data, navigate }: View) {
               {invalid.item ? "Enter visible details." : "Choose an available item or None."}
             </p>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && !progress.inFlight && !progress.problem && <p role="alert">{error}</p>}
           {problemRun && <button onClick={() => navigate("/runs/" + problemRun)}>Review production</button>}
         </div>
         <aside className="va-side shoot-related">

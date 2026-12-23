@@ -1,3 +1,4 @@
+import { bookingShoots, supportsBooking } from "./assets/bookingShoot";
 import cors from "@fastify/cors";
 import Fastify from "fastify";
 import { Buffer } from "node:buffer";
@@ -1153,7 +1154,18 @@ export function buildApp(config: ApiConfig) {
     return { workflow, validation };
   }
 
+  const shoots = bookingShoots(db,config,runService);
+  app.post<{Params:{id:string}; Body:Parameters<typeof shoots.start>[1]}>("/api/prompt-recipes/:id/shoot", (request,reply)=>{
+    try {return reply.code(202).send(shoots.start(request.params.id,request.body));}
+    catch(e){return reply.code(400).send({error:(e as Error).message});}
+  });
+  app.get<{Params:{id:string}; Querystring:{requestId?:string}}>("/api/prompt-recipes/:id/shoot", async (request,reply)=>{
+    reply.header("Cache-Control","no-store");
+    return {shoot:shoots.lookup(request.params.id,request.query.requestId)??null};
+  });
+
   app.get("/api/settings/providers", async () => ({
+    bookingModels: supportsBooking(db,config),
     settings: getProviderSettings(db, config)
   }));
 

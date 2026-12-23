@@ -158,6 +158,9 @@ export function getComfyImageGenerationProvider(
     baseUrl: settings.comfyuiCloudBaseUrl,
     apiKey: getSetting(db, "comfyuiCloudApiKey") ?? config.comfyuiCloudApiKey,
     generationPath: settings.comfyuiCloudGenerationPath,
+    // High quality partner jobs can take over ten minutes. Poll the same
+    // submission instead of issuing another billable request.
+    maxPollAttempts: workflow?.id.startsWith("vas_booking_") ? 600 : undefined,
     workflowPayload: workflow?.workflow,
     workflowMappings: workflow
       ? {

@@ -1499,3 +1499,48 @@
   text-wrap: pretty;
 }
 .anatomy-views figcaption strong { display: block }
+
+.va-shell .workspace .shoot-model {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding-block: 14px;
+  border-block: 1px solid var(--border, #8884);
+}
+.va-shell .workspace .shoot-model .shoot-retry,
+.va-shell .workspace .shoot-price,
+.va-shell .workspace .shoot-lineage {
+  display: flex;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 14px;
+  line-height: 1.45;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.va-shell .workspace .shoot-model .shoot-retry {
+  flex-wrap: nowrap;
+  font-weight: 500;
+  cursor: pointer;
+}
+.va-shell .workspace .shoot-model .shoot-retry input {
+  padding: 0;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--text, #999);
+}
+.va-shell .workspace .shoot-price {
+  font-variant-numeric: tabular-nums;
+  justify-content: space-between;
+}
+.va-shell .workspace .shoot-price strong {
+  font-size: inherit;
+}
+.va-shell .workspace .shoot-lineage {
+  justify-content: space-between;
+  margin-block: 8px 16px;
+}

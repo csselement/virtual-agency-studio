@@ -1,3 +1,4 @@
+import { captureModels, isCaptureModel } from "@virtual-agency/shared";
 import { checkShot, useShotCheck } from "./shotChecks";
 import { apiBaseUrl } from "./App";
 import { useState, useEffect, useRef } from "react";
@@ -231,6 +232,23 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
     analysis?.recommended_action === "retry_check";
   const workflow = a?.generation_manifest?.workflow as { id?: string } | undefined;
   const klein = /^vas_flux2_klein_(reference|library|prop)_v1$/.test(workflow?.id ?? "");
+  const capture = a?.generation_manifest?.booking as
+    { model?: unknown; retryOf?: string; reason?: string; estimateUsd?: number } | undefined;
+  const label = isCaptureModel(capture?.model)
+    ? captureModels[capture.model]
+    : klein
+      ? "FLUX.2 Klein 9B"
+      : "Take";
+  const linked =
+    a &&
+    capture &&
+    board.assets.find(
+      (other) =>
+        other.character_id === a.character_id &&
+        (other.id === capture.retryOf ||
+          (other.generation_manifest?.booking as { retryOf?: string })?.retryOf === a.id),
+    );
+  const linkedCapture = linked?.generation_manifest?.booking as typeof capture;
   const frame = a?.generation_manifest?.frame as { width: number; height: number } | undefined;
   const reconsider =
     failedMatch ||
@@ -258,6 +276,24 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           </button>
         )}
       </div>
+      {!d && capture && (
+        <div className="shoot-lineage">
+          <small>
+            {capture.retryOf
+              ? label + " retry · " + capture.reason + " on first take"
+              : linked
+                ? "First take · " + label
+                : "Generated with " + label}
+            {typeof capture.estimateUsd === "number" && " · Est. $" + capture.estimateUsd.toFixed(3)}
+          </small>
+          {linked && (
+            <button onClick={() => navigate("/review?item=portfolio:" + linked.id)}>
+              {capture.retryOf ? "First take" : "Automatic retry"}
+              {isCaptureModel(linkedCapture?.model) ? " · " + captureModels[linkedCapture.model] : ""}
+            </button>
+          )}
+        </div>
+      )}
       {blocked && d && (
         <div className="va-note">
           <strong>{blocked}</strong>
@@ -274,7 +310,12 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           <div className={!d && reference ? "va-preview va-compare" : "va-preview"}>
             <a href={shot(a.id)} target="_blank" rel="noreferrer">
               <img src={shot(a.id)} alt={p.previewAlt} />
-              {!d && <small>{klein ? "FLUX.2 Klein 9B" : "Take"}{frame ? ` · ${frame.width} × ${frame.height}` : ""}</small>}
+              {!d && (
+                <small>
+                  {label}
+                  {frame ? ` · ${frame.width} × ${frame.height}` : ""}
+                </small>
+              )}
             </a>
             {!d && reference && (
               <a href={reference} target="_blank" rel="noreferrer">
@@ -297,26 +338,29 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                     : !analysis
                       ? "Not checked"
                       : defect
-                        ? (failedMatch ? "Face and anatomy checks failed" : "Anatomy check failed")
-                      : failedMatch
-                        ? "Face check failed"
-                        : a.identity_gate_status === "failed_quality"
-                          ? directions.some(([, check]) => check.verdict === "mismatch")
-                            ? "Direction mismatch"
-                            : "Quality check failed"
-                          : identityHold
-                            ? analysis.identity_match === "within_threshold"
-                              ? "Face matched · Preview only"
-                              : "Preview only"
-                            : "Ready for review"}
+                        ? failedMatch
+                          ? "Face and anatomy checks failed"
+                          : "Anatomy check failed"
+                        : failedMatch
+                          ? "Face check failed"
+                          : a.identity_gate_status === "failed_quality"
+                            ? directions.some(([, check]) => check.verdict === "mismatch")
+                              ? "Direction mismatch"
+                              : "Quality check failed"
+                            : identityHold
+                              ? analysis.identity_match === "within_threshold"
+                                ? "Face matched · Preview only"
+                                : "Preview only"
+                              : "Ready for review"}
               </strong>
               {check?.error && <small>{check.error}</small>}
               {analysis && !retry && (
                 <>
                   {defect ? (
                     <small>{defect.arms.verdict === "defect" ? defect.arms.note : defect.summary}</small>
-                  ) : analysis.summary && analysis.summary !== "Face check failed" && (
-                    <small>{analysis.summary}</small>
+                  ) : (
+                    analysis.summary &&
+                    analysis.summary !== "Face check failed" && <small>{analysis.summary}</small>
                   )}
                   <small>{analysis.identity_notes}</small>
                   {identityHold && !failedMatch && a.identity_gate_status !== "failed_quality" && (
