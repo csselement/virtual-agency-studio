@@ -58,6 +58,20 @@ export function AgencyShell({
     [q, setQ] = useState("");
   const [dark, setDark] = useState(() => localStorage.getItem("va-theme") === "dark");
   const dialog = useRef<HTMLDialogElement>(null);
+  const rail = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: Event) => {
+      if (!rail.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [open]);
   const count = decisions(data).length;
   const search = () => {
     setOpen(false);
@@ -75,7 +89,10 @@ export function AgencyShell({
         e.preventDefault();
         search();
       }
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape" && menuButton.current?.getAttribute("aria-expanded") === "true") {
+        setOpen(false);
+        menuButton.current.focus();
+      }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -110,6 +127,7 @@ export function AgencyShell({
   const results = [
     ...menu.map(([, title, url]) => ({ title, url, group: "Workspace" })),
     { title: "Add talent", url: "/create", group: "Talent" },
+    { title: "Production logs", url: "/runs", group: "Studio Ops" },
     ...data.characters.flatMap((c) => [
       { title: displayModelName(c.name), url: "/characters/" + c.id, group: "Profile" },
       { title: displayModelName(c.name) + " · Life", url: "/characters/" + c.id + "/life", group: "Life" },
@@ -130,7 +148,7 @@ export function AgencyShell({
       <a href="#workspace" className="skip-link">
         Skip to workspace
       </a>
-      <aside className={"va-rail" + (open ? " expanded" : "")}>
+      <aside ref={rail} className={"va-rail" + (open ? " expanded" : "")}>
         <div className="va-brandline">
           <a
             href="/"
@@ -150,11 +168,11 @@ export function AgencyShell({
           <button aria-label="Search" onClick={search}>
             <MagnifyingGlass size={21} />
           </button>
-          <button aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button ref={menuButton} aria-controls="agency-menu" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? <X size={22} /> : <List size={22} />}
           </button>
         </div>
-        <div className="va-menu">
+        <div id="agency-menu" className="va-menu">
           <button className="va-search" onClick={search}>
             <MagnifyingGlass size={17} />
             Search<kbd>⌘ K</kbd>
@@ -194,6 +212,14 @@ export function AgencyShell({
         ref={dialog}
         className="va-dialog"
         aria-label="Search agency"
+        onKeyDown={event => {
+          if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+          const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("input, .va-row")];
+          const current = rows.indexOf(document.activeElement as HTMLElement);
+          if (current < 0) return;
+          event.preventDefault();
+          rows[(current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+        }}
         onClick={(e) => {
           if (e.target === dialog.current) dialog.current.close();
         }}

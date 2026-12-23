@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-  objectVerdict,
+  compareHandleViews, handleEvidence, libraryChecks, objectVerdict,
   ComfyUICloudImageGenerationProvider,
   HermesCreativeTextProvider, HermesImageAnalysisProvider,
   HermesImageGenerationProvider,
@@ -339,4 +339,29 @@ it("holds an object verdict if the review contradicts itself about visibility",(
   expect(objectVerdict({objectMatch:"match",objectNotes:"Similar"},"right")).toBe("uncertain");
   expect(objectVerdict({objectMatch:"match"})).toBe("uncertain");
   expect(objectVerdict({objectMatch:"mismatch",objectNotes:"No mug present."})).toBe("mismatch");
+});
+
+it("keeps hidden and missing details separate from confirmed clothing",()=>{
+  const result=libraryChecks(["wardrobe","accessory","location","prop"],{checks:{
+    wardrobe:{verdict:"match",note:"Striped wool with wide collar"},
+    accessory:{verdict:"match",note:"Ears not visible"},
+    location:{verdict:"mismatch",note:"Different room"}
+  }});
+  expect(Object.values(result).map(r=>r.verdict)).toEqual(["match","uncertain","mismatch","uncertain"]);
+});
+
+it("requires both edges of the vessel to be checked and distinguishes occlusion from a duplicate handle",()=>{
+  expect(handleEvidence({leftLoop:true,rightLoop:true,clear:true}).verdict).toBe("mismatch");
+  expect(handleEvidence({leftLoop:false,rightLoop:true,clear:true}).verdict).toBe("match");
+  expect(handleEvidence({leftLoop:true,rightLoop:false,clear:false}).verdict).toBe("uncertain");
+  expect(handleEvidence({}).verdict).toBe("uncertain");
+  expect(libraryChecks(["accessory"],{checks:{accessory:{verdict:"mismatch",note:"earrings not visible"}}}).accessory.verdict).toBe("uncertain");
+});
+
+it("requires a mirrored read to corroborate a single handle",()=>{
+  const right={leftLoop:false,rightLoop:true,clear:true};
+  expect(compareHandleViews(right,{...right,leftLoop:true}).verdict).toBe("mismatch");
+  expect(compareHandleViews(right,right).verdict).toBe("uncertain");
+  expect(compareHandleViews(right,{}).verdict).toBe("uncertain");
+  expect(compareHandleViews(right,{leftLoop:true,rightLoop:false,clear:true}).verdict).toBe("match");
 });

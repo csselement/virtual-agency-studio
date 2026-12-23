@@ -140,6 +140,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   const run = data.runs.find((r) => r.id === runId);
   const base = "/api/assets/" + assetId,
     profile = "/characters/" + p.talentId;
+  const library=a?.generation_manifest?.continuity as {id:string;category:string;name:string;description:string}[]|undefined;
   const prop = a?.generation_manifest?.prop as {id:string;description:string} | undefined;
   const propUrl = prop && apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + prop.id + "/file";
   const source = (a?.generation_manifest?.referenceImages as { id: string }[] | undefined)?.[0];
@@ -202,7 +203,13 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           <Post d={d} submit={submit} back={back} blocked={!!blocked} />
         ) : a ? (
           <>
-            {prop && propUrl && <a className="va-actions" href={propUrl} target="_blank" rel="noreferrer">
+            {library?.some(e=>e.category!=="prop") ? library.map(entry=>{
+              const check=analysis?.raw?.visualQa?.metadata?.checks?.[entry.category];
+              return <a key={entry.category} className="va-prop-detail" href={apiBaseUrl()+"/api/characters/"+p.talentId+"/reference-images/"+entry.id+"/file"} target="_blank" rel="noreferrer">
+                <img className="va-prop-image" src={apiBaseUrl()+"/api/characters/"+p.talentId+"/reference-images/"+entry.id+"/file"} alt={entry.category}/>
+                <div><strong>{entry.name}{check ? " · "+check.verdict : ""}</strong><small>{check?.note ?? entry.description}</small></div>
+              </a>;
+            }) : prop && propUrl && <a className="va-actions" href={propUrl} target="_blank" rel="noreferrer">
               <img width="56" src={propUrl} alt="Object reference" /><small>{prop.description}</small>
             </a>}
             {analysis ? (

@@ -273,7 +273,7 @@ export function LifePage({
     );
   return (
     <>
-      <header className="topbar page-heading life-heading">
+      <header className="page-heading life-heading">
         <div>
           <button className="text-button" type="button" onClick={() => navigate(`/characters/${characterId}`)}>
             Talent profile
@@ -308,7 +308,7 @@ export function LifePage({
               <strong>{life.currentEmotion?.primary ?? "Emotion not set"}</strong>
               <p>{life.currentEmotion?.cause ?? "Waiting for the first lived experience."}</p>
               <small>
-                {formatDate(life.state?.narrativeAt)} · {life.state?.timeZone}
+                {formatDate(life.state?.narrativeAt)}
               </small>
             </article>
             <article className="life-now-card">
@@ -344,7 +344,7 @@ export function LifePage({
             <article className="life-planner-panel">
               <div className="section-heading">
                 <div>
-                  <span className="eyebrow">Planner</span>
+
                   <h2>Story planning</h2>
                 </div>
               </div>
@@ -481,7 +481,7 @@ export function LifePage({
             <article className="life-continuity-panel">
               <div className="section-heading">
                 <div>
-                  <span className="eyebrow">Continuity</span>
+
                   <h2>What carries forward</h2>
                 </div>
               </div>
@@ -517,7 +517,7 @@ export function LifePage({
           <section className="life-section">
             <div className="section-heading">
               <div>
-                <span className="eyebrow">Timeline</span>
+
                 <h2>Experiences and evidence</h2>
               </div>
             </div>
@@ -704,7 +704,7 @@ export function LifePage({
           <section className="life-section">
             <div className="section-heading">
               <div>
-                <span className="eyebrow">Memory</span>
+
                 <h2>Accumulated experience</h2>
               </div>
               <strong>{activeMemories.length} active</strong>

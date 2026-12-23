@@ -87,7 +87,8 @@ export function decisions(data: AppData) {
             .reverse()
             .findIndex((x) => x.id === a.id) + 1
         : 0;
-      const prefix = short(b?.visual_direction?.split(". ")[0] || b?.goal, 40);
+      const direction = b?.visual_direction?.split(". ")[0] || b?.goal;
+      const prefix = short(direction, 76);
       if (d)
         return {
           ...p,
@@ -107,7 +108,7 @@ export function decisions(data: AppData) {
         return {
           ...p,
           title: prefix
-            ? prefix + " · Take " + take
+            ? prefix + (take > 1 ? " · Take " + take : "")
             : short(a.latestAnalysis?.alt_text, 60) || "Shot · " + when(a.created_at),
           statusLabel: a.latestAnalysis?.recommended_action === "retry_check" ? "Retry check" : a.identity_gate_status === "failed_quality" ? "Review quality" : a.identity_gate_status?.startsWith("failed")
             ? "Check identity"
@@ -156,6 +157,7 @@ export function groupBookings(board: Board) {
 export function briefTitle(b: ContentBrief) {
   const title =
     b.goal?.match(/^Document (.+) as one coherent lived experience\.?$/)?.[1] ||
+    (b.goal && b.goal.length <= 72 && b.goal.trim()) ||
     b.visual_direction ||
     b.goal ||
     "Untitled booking";

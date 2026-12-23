@@ -69,7 +69,10 @@ export interface PlatformPersona {
   updated_at: string;
 }
 
+export const libraryCategories = ["wardrobe","accessory","location","prop"] as const;
+export type LibraryCategory = typeof libraryCategories[number];
 export interface PersonalItem {
+  category?: LibraryCategory;
   name: string;
   details: string;
   contexts: string;
@@ -85,11 +88,15 @@ export function parsePersonalItem(value: unknown): PersonalItem {
   const mode = item?.mode ?? "manual";
   if (!name || !details || !["manual","occasional","archived"].includes(mode)) throw Error("Give the item a name, visible details and an appearance setting.");
   if (mode==="occasional" && !contexts.split(",").some(t=>t.trim().length>=2)) throw Error("Add one or more scene keywords for occasional appearances.");
-  return {name,details,note,contexts,mode};
+  const category = item?.category ?? "prop";
+  if (!libraryCategories.includes(category)) throw Error("Choose wardrobe, accessory, location or prop.");
+  return {name,details,note,contexts,mode,category};
 }
 
 export function updatePersonalItem(db:AppDatabase,characterId:string,imageId:string,input:unknown) {
-  const item = parsePersonalItem(input);
+  const current = listReferenceImages(db,characterId).find(r=>r.id===imageId && r.role==="prop");
+  const item = parsePersonalItem({...input as Partial<PersonalItem>,category:(input as PersonalItem)?.category ?? current?.item?.category});
+  if (current && (current.item?.category ?? "prop")!==item.category) throw Error("A saved reference must stay in its original category.");
   const changed = db.prepare("update reference_images set prop_json=?,updated_at=? where id=? and character_id=? and role='prop' and status!='rejected'")
     .run(JSON.stringify(item),now(),imageId,characterId);
   if (!changed.changes) throw Error("Item unavailable for this talent.");

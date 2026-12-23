@@ -247,7 +247,8 @@ body,
   padding: 34px clamp(24px, 3.5vw, 64px) 68px;
   overflow: visible;
   background: var(--background);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  container: workspace / inline-size;
 }
 .va-rail {
   position: sticky;
@@ -1397,15 +1398,9 @@ body,
   color: var(--ink);
   border-color: var(--line);
 }
-:root[data-theme="dark"]
-  .va-shell
-  .workspace
-  > :not(.va-page)
-  :is(h1, h2, h3, h4, h5, summary, label, strong, b, dt, dd, p, small, em, span, blockquote, pre) {
-  color: var(--ink);
-}
-:root[data-theme="dark"] .va-shell .workspace button.primary-action :is(span, small, b, strong) {
-  color: var(--on-primary);
+/* Text inside controls follows their state, including reverse contrast. */
+.va-shell .workspace button:is(.primary-action, .va-primary) :is(span, small, b, strong) {
+  color: inherit;
 }
 @media (max-width: 1120px) {
   .va-shell .talent-profile-command {
@@ -1473,3 +1468,9 @@ body,
 .va-props .va-prop-image,.va-fields .va-prop-image{width:80px;height:80px;object-fit:contain;border-radius:var(--radius-md)}
 .va-fields .va-prop-detail{display:flex;gap:12px;align-items:center}
 .va-prop-detail label{flex:1;min-width:0}
+
+.va-library-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.va-library-tabs button[aria-pressed="true"]{background:var(--color-text);color:var(--color-surface);font-weight:650;text-decoration:underline;text-underline-offset:4px}
+.va-library-picks{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+.va-library-picks select,.va-library-picks label{min-width:0;width:100%}
+.va-prop-detail small{display:block}

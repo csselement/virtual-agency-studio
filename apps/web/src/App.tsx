@@ -2,8 +2,8 @@ import { AgencyShell as AppShell, Today as HeartbeatDashboard } from "./AgencySh
 import { PropLibrary, type PersonalItem } from "./Props";
 import { Booking as PromptStudioPage } from "./Booking";
 import { Review as DraftReviewDesk, Publishing as CalendarLedgerPage } from "./Review";
-import type { Board } from "./board";
-import { Fragment, useEffect, useId, useMemo, useState } from "react";
+import { briefTitle, type Board } from "./board";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from "react";
 import {
   Article,
@@ -346,7 +346,7 @@ interface ContentBrief {
 }
 
 interface PromptRecipe {
-  generationSettings?: {propId?:string;propDescription?:string};
+  generationSettings?: Record<string,string>;
   photography_profile_id?: string | null;
   experience_scene_id?: string | null;
   id: string;
@@ -361,6 +361,7 @@ interface PromptRecipe {
 }
 
 interface AssetAnalysis {
+  raw?: {visualQa?:{metadata?:{checks?:Record<string,{verdict:string;note:string}>}}};
   id: string;
   provider: string;
   summary?: string | null;
@@ -891,7 +892,7 @@ function replaceRouteQuery(path: string, values: Record<string, string | null | 
     }
   });
   const query = params.toString();
-  window.history.replaceState({}, "", query ? `${path}?${query}` : path);
+  window.history.replaceState(history.state, "", query ? `${path}?${query}` : path);
 }
 
 function useAppData() {
@@ -2890,7 +2891,7 @@ function runMatchesStatus(run: RunSummary, filter: string) {
     return true;
   }
   if (filter === "active") {
-    return run.status === "running" || run.status === "waiting_for_provider";
+    return ["queued", "running", "waiting_for_provider"].includes(run.status);
   }
   return run.status === filter;
 }
@@ -3058,7 +3059,6 @@ function CreateModePage({
   const dossierProfileReference = selectedCharacter && hasCharacterDetail(selectedCharacter)
     ? profileReferenceImage(selectedCharacter.referenceImages)
     : null;
-  const intakeStepTitle = newFaceIntakeSteps[intakeStep] ?? newFaceIntakeSteps[0];
 
   useEffect(() => {
     let cancelled = false;
@@ -3207,11 +3207,12 @@ function CreateModePage({
 
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <span className="eyebrow">New faces</span>
           <h1>Scouting</h1>
         </div>
+        <button type="button" onClick={() => navigate("/talent")}>View roster</button>
       </header>
 
       {loading && <div className="notice">Loading scouting context.</div>}
@@ -3219,49 +3220,29 @@ function CreateModePage({
       {formError && <div className="notice error">{formError}</div>}
       {message && <div className="notice">{message}</div>}
 
-
-      <section className="scouting-command" aria-label="Scouting overview">
-        <article>
-          <span>New Face Intake</span>
-          <strong>{scopedCharacters.length}</strong>
-          <p>{scopedCharacters.length === 1 ? "identity in scouting" : "identities in scouting"}</p>
-        </article>
-        <article>
-          <span>Birth Dossiers</span>
-          <strong>{birthRuns.length + (localBirthRun ? 1 : 0)}</strong>
-          <p>{birthReviewCount ? `${birthReviewCount} need director decision` : "production logs linked"}</p>
-        </article>
-        <article>
-          <span>Approved</span>
-          <strong>{approvedNewFaces}</strong>
-          <p>ready for development</p>
-        </article>
-        <button className="primary-action" type="button" onClick={() => navigate("/talent")}>Open Roster</button>
-      </section>
-
+      {scopedCharacters.length > 0 && <p className="scouting-counts">
+        {pluralize(birthRuns.length + (localBirthRun ? 1 : 0), "dossier")} · {approvedNewFaces} approved
+        {birthReviewCount > 0 && ` · ${birthReviewCount} awaiting review`}
+      </p>}
       <section className="scouting-workbench">
         <article className="machine-room new-face-intake">
           <div className="section-heading">
-            <h2>Guided Intake</h2>
-            <span>{intakeReady ? "Ready" : "Draft"}</span>
+            <h2>New talent</h2>
+            <span>{intakeReady ? "Ready" : `Step ${intakeStep + 1} of ${newFaceIntakeSteps.length}`}</span>
           </div>
           <div className="scouting-stepper" aria-label="New Face Intake steps">
             {newFaceIntakeSteps.map((step, index) => (
               <button
                 className={`${index === intakeStep ? "active" : ""}${index < intakeStep ? " complete" : ""}`}
                 key={step}
+                aria-label={step}
                 type="button"
                 aria-current={index === intakeStep ? "step" : undefined}
                 onClick={() => setIntakeStep(index)}
               >
-                <b>{index + 1}</b>{step}
+                <b>{index + 1}</b>{["Market", "Identity", "Look", "Voice", "Platform", "Portfolio", "Dossier"][index]}
               </button>
             ))}
-          </div>
-          <div className="intake-step-status" aria-live="polite">
-            <span>Step {intakeStep + 1} of {newFaceIntakeSteps.length}</span>
-            <strong>{intakeStepTitle}</strong>
-            <p>Your entries are saved while you move between steps.</p>
           </div>
           <div className="form-stack scouting-form">
             {intakeStep === 0 && (
@@ -3332,7 +3313,7 @@ function CreateModePage({
             <div className="intake-step-actions">
               <button type="button" onClick={() => setIntakeStep((current) => Math.max(0, current - 1))} disabled={intakeStep === 0}>Previous</button>
               {intakeStep < newFaceIntakeSteps.length - 1 ? (
-                <button className="primary-action" type="button" onClick={() => setIntakeStep((current) => Math.min(newFaceIntakeSteps.length - 1, current + 1))}>Next: {newFaceIntakeSteps[intakeStep + 1]}</button>
+                <button className="primary-action" type="button" onClick={() => setIntakeStep((current) => Math.min(newFaceIntakeSteps.length - 1, current + 1))}>Next</button>
               ) : (
                 <button className="primary-action" type="button" onClick={createNewFace} disabled={pendingAction !== null || !intakeReady}>
                   {pendingAction === "create" ? "Creating Dossier" : "Create New Face Dossier"}
@@ -3342,30 +3323,28 @@ function CreateModePage({
           </div>
         </article>
 
-        <div className="command-side-stack scouting-side">
+        {scopedCharacters.length > 0 && <div className="command-side-stack scouting-side">
           <article className="settings-preview scouting-candidates">
             <div className="section-heading">
-              <h2>New Face Candidates</h2>
+              <h2>Candidates</h2>
               <span>{scopedCharacters.length}</span>
             </div>
             {scopedCharacters.length === 0 ? (
               <EmptyState title="No New Face candidates yet" body="Use intake to scout the first identity." />
             ) : (
               <div className="director-section-list">
-                {scopedCharacters.slice(0, 8).map((character) => {
+                {scopedCharacters.map((character) => {
                   const candidateDossier = buildNewFaceDossier(character, character.id === selectedCharacter?.id ? selectedRuns : data.runs);
                   return (
                     <button
                       className={`director-section-row${selectedCharacter?.id === character.id ? " is-selected" : ""}`}
                       key={character.id}
                       type="button"
+                      aria-pressed={selectedCharacter?.id === character.id}
                       onClick={() => setSelectedCharacterId(character.id)}
                     >
-                      <span>
-                        <strong>{candidateDossier.displayName}</strong>
-                        <small>{candidateDossier.publicPromise}</small>
-                      </span>
-                      <em>{candidateDossier.directorDecision}</em>
+                      <strong>{candidateDossier.displayName}</strong>
+                      <small>{candidateDossier.directorDecision}</small>
                     </button>
                   );
                 })}
@@ -3375,7 +3354,7 @@ function CreateModePage({
 
           <article className="settings-preview new-face-dossier">
             <div className="section-heading">
-              <h2>New Face Dossier</h2>
+              <h2>Dossier</h2>
               {dossier && <span>{dossier.stageLabel}</span>}
             </div>
             {dossier ? (
@@ -3392,16 +3371,13 @@ function CreateModePage({
                     )}
                   </div>
                   <div className="dossier-identity-copy">
-                    <span className="eyebrow">Director review</span>
                     <h2>{dossier.displayName}</h2>
                   </div>
                 </div>
                 <dl className="new-face-fields">
-                  <div><dt>Name</dt><dd>{dossier.displayName}</dd></div>
-                  <div><dt>Stage</dt><dd>{dossier.stageLabel}</dd></div>
                   <div><dt>Public promise</dt><dd>{dossier.publicPromise}</dd></div>
                   <div><dt>Visual direction</dt><dd>{dossier.visualDirection}</dd></div>
-                  <div><dt>Voice/interiority</dt><dd>{dossier.voiceInteriority}</dd></div>
+                  <div><dt>Voice and inner life</dt><dd>{dossier.voiceInteriority}</dd></div>
                   <div><dt>Best initial platform</dt><dd>{dossier.bestInitialPlatform}</dd></div>
                   <div><dt>Development risk</dt><dd>{dossier.developmentRisk}</dd></div>
                   <div><dt>Recommended first booking</dt><dd>{dossier.recommendedFirstBooking}</dd></div>
@@ -3417,7 +3393,7 @@ function CreateModePage({
                 </div>
                 <details className="production-log-link">
                   <summary><span>Birth Dossier</span><strong>{latestBirthRun ? statusLabel(latestBirthRun.status) : "Not run"}</strong></summary>
-                  <p>{latestBirthRun ? "Birth output is available for traceability while the dossier remains the primary review surface." : "Run Birth Dossier when the identity promise is ready for a director check."}</p>
+
                   <div className="review-command-actions">
                     <button className="primary-action" type="button" onClick={startBirthDossier} disabled={pendingAction !== null || !selectedCharacter}>
                       {pendingAction === "birth" ? "Running Birth Dossier" : latestBirthRun ? "Run Birth Dossier Again" : "Run Birth Dossier"}
@@ -3432,13 +3408,13 @@ function CreateModePage({
               <EmptyState title="No dossier selected" body="Scout or select a New Face to review." />
             )}
           </article>
-        </div>
+        </div>}
       </section>
 
       {dossier && (
         <section className="machine-room dossier-step-review">
           <div className="section-heading">
-            <h2>Scouting Review</h2>
+            <h2>Scouting review</h2>
             <button type="button" onClick={() => navigate(dossier.productionLogPath ?? "/runs")}>Open Production Logs</button>
           </div>
           <div className="dossier-step-grid">
@@ -3471,10 +3447,8 @@ function RunsPage({
   const [typeFilter, setTypeFilter] = useState(() => readRunFilters().type);
   const [showFullRunQueue, setShowFullRunQueue] = useState(false);
   const types = Array.from(new Set(data.runs.map((run) => run.type))).sort();
-  const statuses = Array.from(new Set(data.runs.map((run) => run.status))).sort();
+  const statuses = Array.from(new Set([...data.runs.map((run) => run.status), "needs_review", "failed", "completed"])).sort();
   const filterActive = statusFilter !== "all" || typeFilter !== "all";
-  const reviewRun = data.automationStatus?.runsNeedingReview[0] ?? data.runs.find((run) => run.status === "needs_review") ?? null;
-  const activeRun = data.runs.find((run) => runMatchesStatus(run, "active")) ?? null;
   const runQuickFilters = [
     { value: "all", label: "All" },
     { value: "active", label: "Active" },
@@ -3501,11 +3475,10 @@ function RunsPage({
     navigate(runQuery(nextStatus, nextType));
   }
 
-  const filteredRuns = data.runs.filter((run) => {
-    return runMatchesStatus(run, statusFilter) && (typeFilter === "all" || run.type === typeFilter);
-  });
+  const runsOfType = data.runs.filter(run => typeFilter === "all" || run.type === typeFilter);
+  const filteredRuns = runsOfType.filter(run => runMatchesStatus(run, statusFilter));
   const visibleRunLimit = 18;
-  const queueRuns = showFullRunQueue || filterActive ? filteredRuns : filteredRuns.slice(0, visibleRunLimit);
+  const queueRuns = showFullRunQueue ? filteredRuns : filteredRuns.slice(0, visibleRunLimit);
   const hiddenRunCount = filteredRuns.length - queueRuns.length;
   const runMatrixStatuses = ["active", "needs_review", "completed", "failed"];
   const runTypeRows = types.map((type) => ({
@@ -3516,27 +3489,23 @@ function RunsPage({
     })),
     total: data.runs.filter((run) => run.type === type).length
   }));
-  const selectedRun = reviewRun ?? activeRun ?? queueRuns[0] ?? data.runs[0] ?? null;
-  const selectedCharacter = selectedRun ? data.characters.find((item) => item.id === selectedRun.character_id) : null;
-  const actionRequiredCount = data.runs.filter((run) => run.status === "needs_review" || run.status === "failed").length;
-
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <span className="eyebrow">Studio Ops</span>
-          <h1>Production Logs</h1>
+          <h1>Production logs</h1>
         </div>
+        <button onClick={() => navigate("/settings")}>Studio Ops</button>
       </header>
 
       {loading && <div className="notice">Loading production logs.</div>}
       {error && <div className="notice error">{error}</div>}
 
-      <section className="timeline-control-layout" aria-label="Timeline control desk">
-        <div className="timeline-main-column">
-          <section className="timeline-desk">
-            <article className="route-matrix-panel">
-              <div className="section-heading"><h2>Production matrix</h2></div>
+      {(!loading || data.runs.length > 0) && <section className="log-index">
+          <details className="log-matrix">
+            <summary>Totals by pipeline</summary>
+            <div className="matrix-scroll" tabIndex={0}>
               <table className="route-matrix timeline-matrix">
                 <thead>
                   <tr>
@@ -3558,58 +3527,13 @@ function RunsPage({
                   ))}
                 </tbody>
               </table>
-            </article>
-            <article className="desk-overview-panel">
-              <div className="section-heading"><h2>Signal</h2></div>
-              <div className="desk-stat-row" aria-label="Production log summary">
-                <span><strong>{activeRun ? 1 : 0}</strong><small>Active</small></span>
-                <span><strong>{data.runs.filter((run) => run.status === "needs_review").length}</strong><small>Review</small></span>
-                <span className="alert"><strong>{actionRequiredCount}</strong><small>Action</small></span>
-              </div>
-              <dl className="desk-next-window">
-                <div>
-                  <dt>Current log</dt>
-                  <dd>{selectedRun ? shortRunId(selectedRun.id) : "None"}</dd>
-                </div>
-                <div>
-                  <dt>Latest state</dt>
-                  <dd>{selectedRun ? statusLabel(selectedRun.status) : "Clear"}</dd>
-                </div>
-              </dl>
-            </article>
-            <article className="run-dossier-panel timeline-focus-panel">
-              <div className="dossier-heading">
-                <span>Production dossier</span>
-              </div>
-              {!selectedRun ? <EmptyState title="No production log selected" body="Studio traces appear here after work starts." /> : (
-                <div className="run-dossier">
-                  <div className="dossier-platform-row">
-                    <span className="platform-mark platform-mark-system"><ClockCounterClockwise aria-hidden="true" size={16} weight="regular" /></span>
-                    <strong>{runTypeLabel(selectedRun.type)}</strong>
-                    <em>{statusLabel(selectedRun.status)}</em>
-                  </div>
-                  <h2>{selectedRun.title}</h2>
-                  <p>{currentStep(selectedRun)}</p>
-                  <dl className="profile-facts run-facts">
-                    <div><dt>Log</dt><dd>{shortRunId(selectedRun.id)}</dd></div>
-                    <div><dt>Talent</dt><dd>{selectedCharacter?.name ?? "Unassigned"}</dd></div>
-                    <div><dt>Started</dt><dd>{formatDate(selectedRun.created_at)}</dd></div>
-                    <div><dt>Status</dt><dd>{statusLabel(selectedRun.status)}</dd></div>
-                  </dl>
-                  <div className="draft-primary-actions dossier-actions">
-                    <button className="primary-action" type="button" onClick={() => navigate(`/runs/${selectedRun.id}`)}>Open Production Log</button>
-                    {selectedRun.character_id && <button type="button" onClick={() => navigate(`/characters/${selectedRun.character_id}`)}>Open dossier</button>}
-                  </div>
-                </div>
-              )}
-            </article>
-          </section>
-
-          <section className="run-lane" aria-label="Production log status filters">
+            </div>
+          </details>
+          <section className="log-status" aria-label="Production log status filters">
             {runQuickFilters.map((item) => {
-              const count = item.value === "all" ? data.runs.length : data.runs.filter((run) => runMatchesStatus(run, item.value)).length;
+              const count = runsOfType.filter(run => runMatchesStatus(run, item.value)).length;
               return (
-                <button className={statusFilter === item.value ? "active" : ""} key={item.value} type="button" onClick={() => applyRunFilters(item.value, typeFilter)}>
+                <button aria-pressed={statusFilter === item.value} key={item.value} type="button" onClick={() => applyRunFilters(item.value, typeFilter)}>
                   <strong>{count}</strong>
                   <span>{item.label}</span>
                 </button>
@@ -3617,16 +3541,16 @@ function RunsPage({
             })}
           </section>
 
-          <section className="filters" aria-label="Production log filters">
-            <div className="filter-summary" aria-live="polite">
-              <strong>{filteredRuns.length}</strong>
-              <span>{runFilterLabel(statusFilter)} · {typeFilter === "all" ? "all types" : runTypeLabel(typeFilter)}</span>
+          <section className="log-filters" aria-label="Production log filters">
+            <div className="log-count" aria-live="polite">
+              <strong>{filteredRuns.length} {filteredRuns.length === 1 ? "log" : "logs"}</strong>
+              <small>{runFilterLabel(statusFilter)} · {typeFilter === "all" ? "all types" : runTypeLabel(typeFilter)}</small>
             </div>
             <label>
               Status
               <select value={statusFilter} onChange={(event) => applyRunFilters(event.target.value, typeFilter)}>
                 <option value="all">All statuses</option>
-                <option value="active">Active provider/queue</option>
+                <option value="active">Active jobs</option>
                 {statuses.map((status) => (
                   <option key={status} value={status}>
                     {status.replaceAll("_", " ")}
@@ -3658,62 +3582,22 @@ function RunsPage({
             </section>
           ) : (
             <>
-              <section className="run-card-list" aria-label="Filtered production logs">
-                {queueRuns.map((run) => {
-                  const character = data.characters.find((item) => item.id === run.character_id);
+              <section className="va-panel log-results" aria-label="Filtered production logs">
+                {queueRuns.map(run => {
+                  const talent = data.characters.find(item => item.id === run.character_id);
+                  const step = currentStep(run);
+                  const kind = runTypeLabel(run.type);
                   return (
-                    <button className="run-mobile-card" key={run.id} onClick={() => navigate(`/runs/${run.id}`)} type="button">
-                      <span className={statusClass(run.status)}>{statusLabel(run.status)}</span>
-                      <strong>{run.title}</strong>
-                      <small>{runTypeLabel(run.type)} · {character?.name ?? "Unassigned"}</small>
-                      <p>{currentStep(run)}</p>
-                      <em>{formatDate(run.created_at)}</em>
+                    <button className="va-row" key={run.id} onClick={() => navigate(`/runs/${run.id}${window.location.search}`)} type="button">
+                      <span>
+                        <strong>{run.title}</strong>
+                        <small>{kind !== run.title && kind + " · "}{talent ? displayModelName(talent.name) : "Unassigned"} · {formatDate(run.created_at)}</small>
+                        {step !== statusLabel(run.status) && step !== run.status && <small>{step}</small>}
+                      </span>
+                      <span className="va-tag">{statusLabel(run.status)}</span>
                     </button>
                   );
                 })}
-              </section>
-
-              <section className="table-panel runs-table-panel">
-                <table className="runs-table">
-                  <colgroup>
-                    <col />
-                    <col />
-                    <col />
-                    <col />
-                    <col />
-                    <col />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th>Production</th>
-                      <th>Type</th>
-                      <th>State</th>
-                      <th>Talent</th>
-                      <th>Current step</th>
-                      <th>Started</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {queueRuns.map((run) => {
-                      const character = data.characters.find((item) => item.id === run.character_id);
-                      return (
-                        <tr key={run.id} onClick={() => navigate(`/runs/${run.id}`)}>
-                          <td>
-                            <strong>{run.title}</strong>
-                            <small>log {shortRunId(run.id)}</small>
-                          </td>
-                          <td>{runTypeLabel(run.type)}</td>
-                          <td>
-                            <em className={statusClass(run.status)}>{statusLabel(run.status)}</em>
-                          </td>
-                          <td>{character?.name ?? "Unassigned"}</td>
-                          <td className="run-step-cell"><span>{currentStep(run)}</span></td>
-                          <td>{formatDate(run.created_at)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
               </section>
               {hiddenRunCount > 0 && (
                 <div className="run-queue-footer">
@@ -3723,8 +3607,7 @@ function RunsPage({
               )}
             </>
           )}
-        </div>
-      </section>
+      </section>}
     </>
   );
 }
@@ -3799,13 +3682,13 @@ function RunDetailPage({ runId, navigate }: { runId: string; navigate: (path: st
 
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
-          <button className="text-button" type="button" onClick={() => navigate("/runs")}>
-            Back to production logs
+          <button className="text-button" type="button" onClick={() => navigate("/runs" + window.location.search)}>
+            Production logs
           </button>
           <span className="eyebrow">Studio Ops</span>
-          <h1>Production Log</h1>
+          <h1>Production log</h1>
           <p>{run.title}</p>
         </div>
         <em className={statusClass(run.status)}>{run.status.replaceAll("_", " ")}</em>
@@ -3813,11 +3696,11 @@ function RunDetailPage({ runId, navigate }: { runId: string; navigate: (path: st
 
       <section className="run-command" aria-label="Production log summary">
         <article className="run-hero">
-          <span>{runTypeLabel(run.type)}</span>
-          <h2>What happened behind the scenes?</h2>
+          {runTypeLabel(run.type) !== run.title && <span>{runTypeLabel(run.type)}</span>}
+          <h2>{run.status === "failed" ? "Failure" : "Current step"}</h2>
           <p>{currentStep(run, events)}</p>
           <div className="button-stack">
-            <button type="button" onClick={() => navigate("/runs")}>All Production Logs</button>
+
             {run.character_id && <button type="button" onClick={() => navigate(`/characters/${run.character_id}`)}>Talent Profile</button>}
           </div>
         </article>
@@ -3832,12 +3715,12 @@ function RunDetailPage({ runId, navigate }: { runId: string; navigate: (path: st
         </div>
       </section>
 
-      {run.error && <div className="notice error">{run.error}</div>}
+      {run.error && run.error !== currentStep(run, events) && <div className="notice error">{run.error}</div>}
 
       <section className="detail-grid">
         <article className="machine-room">
           <div className="section-heading">
-            <h2>Production Log</h2>
+            <h2>Activity</h2>
           </div>
           {events.length === 0 ? (
             <EmptyState title="No entries" body="This production job has not emitted staff notes yet." />
@@ -3876,7 +3759,7 @@ function RunDetailPage({ runId, navigate }: { runId: string; navigate: (path: st
 
         <aside className="side-stack">
           <article className="settings-preview next-action-panel">
-            <div className="section-heading"><h2>Machine State</h2></div>
+            <div className="section-heading"><h2>Next action</h2></div>
             <p className="action-copy">{nextAction(run)}</p>
           </article>
 
@@ -3982,9 +3865,7 @@ function CharactersPage({
   );
   const selectedCharacter =
     filteredCharacters.find((character) => character.id === selectedCharacterId) ??
-    data.characters.find((character) => character.id === selectedCharacterId) ??
     filteredCharacters[0] ??
-    data.characters[0] ??
     null;
   const selectedCareer = selectedCharacter ? careerSummaries.get(selectedCharacter.id) ?? buildTalentCareerSummary(selectedCharacter, data.runs) : null;
   const selectedProfileReference = selectedCharacter
@@ -4058,7 +3939,7 @@ function CharactersPage({
 
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <span className="eyebrow">Represented talent</span>
           <h1>Talent</h1>
@@ -4067,7 +3948,6 @@ function CharactersPage({
 
       {loading && <div className="notice">Loading roster.</div>}
       {error && <div className="notice error">{error}</div>}
-
 
       <div className="va-toolbar">
         <input aria-label="Search talent" type="search" placeholder="Search talent" value={query} onChange={e=>setQuery(e.target.value)} />
@@ -4080,7 +3960,7 @@ function CharactersPage({
       <section className="character-layout">
         <article className="machine-room casting-roster">
           <div className="section-heading">
-            <h2>Talent</h2>
+            <h2>Roster</h2>
             <span>{filteredCharacters.length}</span>
           </div>
           {data.characters.length === 0 ? (
@@ -4100,7 +3980,7 @@ function CharactersPage({
                     key={character.id}
                     type="button"
                     onClick={() => {
-                      if(window.matchMedia("(max-width:740px)").matches) return navigate("/characters/"+character.id);
+                      if(window.matchMedia("(max-width:800px)").matches) return navigate("/characters/"+character.id);
                       setSelectedCharacterId(character.id);
                       replaceRouteQuery("/talent", { selected: character.id });
                     }}
@@ -4117,7 +3997,6 @@ function CharactersPage({
                       <strong>{career.displayName}</strong>
                       <em className="talent-stage-pill">{talentStageLabel(career.stage)}</em>
                       <p>{career.shortPositioning}</p>
-                      <small>{career.momentum}</small>
                     </div>
                   </button>
                 );
@@ -4177,7 +4056,7 @@ function CharactersPage({
           )}
 
           <details className="editor-drawer roster-create" open={data.characters.length === 0}>
-            <summary>Scout New Talent</summary>
+            <summary>Quick add</summary>
             <div className="form-stack">
               <label>
                 Name
@@ -4419,7 +4298,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
   const displayCopy = (value: string | null | undefined) => (value ?? "").replaceAll(character.name, displayName);
   const careerSummary = buildTalentCareerSummary(character);
   const profilePrimaryActionLabel = pendingProposals
-    ? "Review Career Direction"
+    ? "Review proposals"
     : careerSummary.stage === "new_face"
       ? "Generate profile"
       : "New booking";
@@ -4450,7 +4329,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
 
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <button className="text-button" type="button" onClick={() => navigate("/talent")}>
             Talent
@@ -4458,11 +4337,11 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
           <span className="eyebrow">Talent Profile</span>
           <h1>{displayName}</h1>
         </div>
+        <button type="button" className="va-primary" onClick={profilePrimaryAction} disabled={pendingAction !== null}>{profilePrimaryActionLabel}</button>
       </header>
 
       {error && <div className="notice error">{error}</div>}
       {message && <div className="notice">{message}</div>}
-
 
       <section className="character-dossier-shell" aria-label="Talent profile">
         <aside className="model-dossier-panel">
@@ -4477,9 +4356,9 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             )}
           </div>
           <div className="button-stack">
-            <button className="primary-action" type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Life</button>
+            <button type="button" onClick={() => navigate(`/characters/${character.id}/life`)}>Life</button>
             <button type="button" onClick={() => navigate("/insights")}>Audience</button>
-            <button type="button" onClick={() => navigate(latestRun ? `/runs/${latestRun.id}` : "/runs")}>Production Logs</button>
+            <button type="button" onClick={() => navigate(latestRun ? `/runs/${latestRun.id}` : "/runs")}>Production logs</button>
           </div>
           <div className="identity-stat-grid dossier-stat-grid">
             {identityStats.map((card) => (
@@ -4500,53 +4379,27 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
         </aside>
 
         <section className="dossier-workbench">
-          <section className="profile-command talent-profile-command" aria-label="Talent career command">
-            <article className="identity-hero talent-comp-card talent-career-snapshot">
+          <section className="talent-profile-command" aria-label="Talent summary">
+            <article className="settings-preview talent-career-snapshot">
               <div>
-                <span>Career Snapshot</span>
+                <h2>Profile</h2>
                 <p>{careerSummary.shortPositioning}</p>
+                <small>{careerSummary.latestAudienceSignal}</small>
               </div>
             </article>
 
-            <article className="settings-preview talent-next-move">
-              <div className="section-heading"><h2>Next action</h2></div>
-              <p>{careerSummary.latestAudienceSignal}</p>
-              <div className="button-stack">
-                <button className="primary-action" type="button" onClick={profilePrimaryAction}>{profilePrimaryActionLabel}</button>
-
-              </div>
-            </article>
           </section>
 
-          <section className="dossier-zone talent-career-summary" aria-label="Talent career summary">
-            <div className="dossier-zone-heading">
-              <span>01</span>
-              <h2>Career Summary</h2>
-            </div>
-            <article className="settings-preview">
-              <div className="section-heading"><h2>Career State</h2></div>
-              <dl>
-                <div><dt>Momentum</dt><dd>{careerSummary.momentum}</dd></div>
-                <div><dt>Audience signal</dt><dd>{careerSummary.latestAudienceSignal}</dd></div>
-                <div><dt>Development risk</dt><dd>{careerSummary.developmentRisk}</dd></div>
-                <div><dt>Pending decisions</dt><dd>{pluralize(careerSummary.pendingDecisionCount, "approval")}</dd></div>
-              </dl>
-            </article>
-            <article className="settings-preview">
-              <div className="section-heading"><h2>Development Notes</h2></div>
-              <p className="action-copy">{activeConstitution ? compactInlineText(activeConstitution.body, 220) : "No active constitution yet. Create the first identity bible entry before pushing this talent."}</p>
-              <p className="action-copy">{approvedCanon ? `${approvedCanon} approved canon note${approvedCanon === 1 ? "" : "s"} support the public story.` : "No approved canon yet."}</p>
-            </article>
-          </section>
+          <PropLibrary key={character.id} owner={character.id} photos={character.referenceImages} history={identityAssets} reload={load} />
+          <details className="settings-preview career-notes">
+            <summary>Development notes</summary>
+            <p>{activeConstitution ? compactInlineText(activeConstitution.body, 220) : "No active constitution yet."}</p>
+            <p>{pluralize(approvedCanon, "approved canon note")} · {pluralize(careerSummary.pendingDecisionCount, "pending decision")}</p>
+          </details>
 
           <section className="dossier-zone portfolio-approval-zone" id="director-approvals" aria-label="Director approvals and portfolio">
-            <div className="dossier-zone-heading">
-              <span>02</span>
-              <h2>Director Approvals</h2>
-            </div>
-            <article className="settings-preview">
-              <div className="section-heading"><h2>Career Direction Proposals</h2></div>
-              {pendingCareerProposals.length === 0 ? <EmptyState title="No career direction waiting" body="Audience-led memory, canon, and identity proposals will appear here for director approval." /> : (
+            {pendingCareerProposals.length > 0 && <article className="settings-preview">
+              <div className="section-heading"><h2>Pending proposals</h2></div>
                 <div className="compact-list director-approval-list">
                   {pendingCareerProposals.map((proposal) => (
                     <div key={proposal.id}>
@@ -4564,11 +4417,10 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                     </div>
                   ))}
                 </div>
-              )}
-            </article>
+            </article>}
             <article className="settings-preview">
-              <div className="section-heading"><h2>Portfolio Highlights</h2></div>
-              {character.referenceImages.length === 0 ? (
+              <div className="section-heading"><h2>Portfolio highlights</h2><button onClick={()=> navigate("/library?characterId="+character.id)}>Portfolio</button></div>
+              {!character.referenceImages.some(r => r.status !== "rejected" && r.role !== "prop") ? (
                 <EmptyState title="No portfolio anchors" body="Approve reference images or portfolio shots to anchor this talent's book." />
               ) : (
                 <div className="reference-board portfolio-highlight-board">
@@ -4577,7 +4429,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                       <img src={`${apiBaseUrl()}/api/characters/${character.id}/reference-images/${item.id}/file`} alt={`${displayName} portfolio highlight`} />
                       <span>
                         <strong>{item.status === "approved" ? "Approved reference" : "Reference under review"}</strong>
-                        <small>{item.original_name}</small>
+                        <small>{item.role?.replaceAll("_", " ") ?? item.original_name}</small>
                       </span>
                     </div>
                   ))}
@@ -4586,7 +4438,6 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             </article>
           </section>
 
-          <PropLibrary key={character.id} owner={character.id} photos={character.referenceImages} history={identityAssets} reload={load} />
           <details className="identity-bible-shell">
             <summary>
               <span>Identity Bible</span>
@@ -4972,7 +4823,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             </article>
 
             <article className="settings-preview">
-              <div className="section-heading"><h2>Audience Debriefs</h2></div>
+              <div className="section-heading"><h2>Debriefs</h2></div>
               {character.reflections.length === 0 ? <EmptyState title="No audience debriefs" body="Debrief audience response after a placement." /> : (
                 <div className="compact-list">
                   {character.reflections.map((item) => (
@@ -4989,7 +4840,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             <article className="settings-preview">
               <div className="section-heading">
                 <h2>Career Timeline</h2>
-                <button type="button" onClick={() => navigate(latestRun ? `/runs/${latestRun.id}` : "/runs")}>Production Logs</button>
+                <button type="button" onClick={() => navigate(latestRun ? `/runs/${latestRun.id}` : "/runs")}>Production logs</button>
               </div>
               {character.recentRuns.length === 0 ? (
                 <EmptyState title="No career events yet" body="Scouting, bookings, portfolio review, publishing, and audience response will build this timeline." />
@@ -5055,11 +4906,23 @@ function EntryList({ entries }: { entries: Array<{ id: string; title: string; bo
   );
 }
 
+function treatmentLabel(recipe: PromptRecipe, data: AppData) {
+  const brief = data.board?.briefs.find(b => b.id === recipe.content_brief_id);
+  const talent = data.characters.find(c => c.id === recipe.character_id);
+  const subject = brief ? briefTitle(brief) : recipe.final_prompt?.split(/CHARACTER CORE/i)[0].trim();
+  return [talent && displayModelName(talent.name), compactInlineText(subject, 46) || "Treatment", formatDate(recipe.created_at), recipe.id.slice(-5)].filter(Boolean).join(" · ");
+}
+
 function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {
   const [characterId, setCharacterId] = useState(() => readAssetRouteState().characterId);
   const [statusFilter, setStatusFilter] = useState(() => readAssetRouteState().status);
   const [platformFit, setPlatformFit] = useState(() => readAssetRouteState().platformFit);
-  const [assetQuery, setAssetQuery] = useState("");
+  const [assetQuery, setAssetQuery] = useState(() => searchParamsFrom().get("q") ?? "");
+  const [pageIndex, setPageIndex] = useState(0);
+  const [inspecting, setInspecting] = useState(() => Boolean(searchParamsFrom().get("shot")));
+  const latestDetail = useRef(0);
+  const latestAssets = useRef(0);
+  const latestRecipes = useRef(0);
   const [assets, setAssets] = useState<ImageAsset[]>([]);
   const [selectedAssetId, setSelectedAssetId] = useState(() => new URLSearchParams(location.search).get("shot") ?? "");
   const [selectedAnalyses, setSelectedAnalyses] = useState<AssetAnalysis[]>([]);
@@ -5096,6 +4959,34 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   }
 
   const visibleAssets = filterAssetsForView(assets);
+  const pageSize = 12;
+  const pages = Math.ceil(visibleAssets.length / pageSize);
+  const page = Math.max(0, Math.min(pageIndex, pages - 1));
+  const pageAssets = visibleAssets.slice(page * pageSize, (page + 1) * pageSize);
+  function selectShot(id: string) {
+    setSelectedAssetId(id);
+    setInspecting(true);
+    replaceRouteQuery("/library", { shot: id });
+    requestAnimationFrame(() => {
+      const panel = document.querySelector<HTMLElement>(".asset-detail-panel");
+      if (panel && (window.innerWidth <= 940 || panel.getBoundingClientRect().top < 0)) {
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({block: "start"});
+      }
+    });
+  }
+  function showGrid() {
+    setInspecting(false);
+    replaceRouteQuery("/library", {shot: null});
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".asset-card.selected")?.focus());
+  }
+  function changePage(index: number) {
+    setPageIndex(index);
+    setSelectedAssetId(visibleAssets[index * pageSize].id);
+    setInspecting(false);
+    replaceRouteQuery("/library", {shot:null});
+    document.querySelector(".asset-grid-panel")?.scrollIntoView({block:"start"});
+  }
   const selectedAsset = visibleAssets.find((asset) => asset.id === selectedAssetId) ?? visibleAssets[0] ?? null;
   const selectedRecipe = recipes.find((recipe) => recipe.id === selectedRecipeId) ?? recipes[0] ?? null;
   const activeImageRun = data.runs.find((run) => run.type === "image_generation" && ["queued", "running", "waiting_for_provider"].includes(run.status));
@@ -5163,6 +5054,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
 
   async function loadAssets(next: { characterId?: string; status?: string; platformFit?: string; query?: string } = {}) {
     const params = new URLSearchParams();
+    const request = ++latestAssets.current;
     const nextCharacterId = next.characterId ?? characterId;
     const nextStatus = next.status ?? statusFilter;
     const nextPlatform = next.platformFit ?? platformFit;
@@ -5171,17 +5063,20 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
     const response = await fetch(`${apiBaseUrl()}/api/assets${params.size ? `?${params}` : ""}`);
     if (!response.ok) throw new Error("Unable to load assets.");
     const payload = (await response.json()) as { assets: ImageAsset[] };
+    if (request !== latestAssets.current) return;
     setAssets(payload.assets);
     const nextVisibleAssets = filterAssetsForView(payload.assets, nextStatus, nextPlatform, nextQuery);
     setSelectedAssetId((current) => (nextVisibleAssets.some((asset) => asset.id === current) ? current : nextVisibleAssets[0]?.id ?? ""));
   }
 
   async function loadRecipes(nextCharacterId = characterId) {
+    const request = ++latestRecipes.current;
     const params = new URLSearchParams();
     if (nextCharacterId) params.set("characterId", nextCharacterId);
     const response = await fetch(`${apiBaseUrl()}/api/prompt-recipes${params.size ? `?${params}` : ""}`);
     if (!response.ok) throw new Error("Unable to load prompt recipes.");
     const payload = (await response.json()) as { recipes: PromptRecipe[] };
+    if (request !== latestRecipes.current) return;
     setRecipes(payload.recipes);
     setSelectedRecipeId((current) => (payload.recipes.some((recipe) => recipe.id === current) ? current : payload.recipes[0]?.id ?? ""));
   }
@@ -5199,6 +5094,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   }
 
   async function loadSelectedDetail(assetId: string) {
+    const request = ++latestDetail.current;
     if (!assetId) {
       setSelectedAnalyses([]);
       return;
@@ -5206,7 +5102,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
     const response = await fetch(`${apiBaseUrl()}/api/assets/${assetId}`);
     if (!response.ok) throw new Error("Unable to load asset detail.");
     const payload = (await response.json()) as { asset: ImageAsset; analyses: AssetAnalysis[] };
-    setSelectedAnalyses(payload.analyses);
+    if (request === latestDetail.current) setSelectedAnalyses(payload.analyses);
   }
 
   useEffect(() => {
@@ -5216,12 +5112,20 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   }, []);
 
   useEffect(() => {
+    setSelectedAnalyses([]);
+    setReviewReason("");
     loadSelectedDetail(selectedAssetId).catch(() => undefined);
   }, [selectedAssetId]);
 
+  useEffect(() => {
+    const index = visibleAssets.findIndex(asset => asset.id === selectedAssetId);
+    if (index >= 0) setPageIndex(Math.floor(index / pageSize));
+  }, [assets, selectedAssetId, statusFilter, platformFit, assetQuery]);
+
   async function changeCharacter(nextCharacterId: string) {
+    setInspecting(false);
     setCharacterId(nextCharacterId);
-    replaceRouteQuery("/assets", { characterId: nextCharacterId || null });
+    replaceRouteQuery("/library", { shot: null, characterId: nextCharacterId || null });
     setError(null);
     try {
       await Promise.all([loadAssets({ characterId: nextCharacterId }), loadRecipes(nextCharacterId)]);
@@ -5231,15 +5135,18 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
   }
 
   function applyFilters(nextStatus = statusFilter, nextPlatform = platformFit) {
+    setInspecting(false);
     setStatusFilter(nextStatus);
     setPlatformFit(nextPlatform);
-    replaceRouteQuery("/assets", { status: nextStatus || null, platformFit: nextPlatform || null });
+    replaceRouteQuery("/library", { shot: null, status: nextStatus || null, platformFit: nextPlatform || null });
     setError(null);
     const nextVisibleAssets = filterAssetsForView(assets, nextStatus, nextPlatform);
     setSelectedAssetId((current) => (nextVisibleAssets.some((asset) => asset.id === current) ? current : nextVisibleAssets[0]?.id ?? ""));
   }
 
   function applyAssetSearch(nextQuery: string) {
+    setInspecting(false);
+    replaceRouteQuery("/library", {q:nextQuery, shot:null});
     setAssetQuery(nextQuery);
     setError(null);
     const nextVisibleAssets = filterAssetsForView(assets, statusFilter, platformFit, nextQuery);
@@ -5252,9 +5159,10 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
     setPlatformFit("");
     setAssetQuery("");
     setError(null);
-    replaceRouteQuery("/assets", { characterId: null, status: null, platformFit: null });
+    setInspecting(false);
+    replaceRouteQuery("/library", { characterId: null, status: null, platformFit: null, q:null, shot:null });
     try {
-      await loadAssets({ characterId: "", status: "", platformFit: "", query: "" });
+      await Promise.all([loadRecipes(""), loadAssets({ characterId: "", status: "", platformFit: "", query: "" })]);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to clear filters.");
     }
@@ -5285,7 +5193,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
           setStatusFilter("");
           setPlatformFit("");
           setAssetQuery("");
-          replaceRouteQuery("/assets", { status: null, platformFit: null });
+          replaceRouteQuery("/library", { shot: null, status: null, platformFit: null });
           setSelectedAssetId(payload.asset.id);
         }
       } catch (caught) {
@@ -5361,20 +5269,12 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
 
   const assetStatusOptions = ["", "raw_generation", "candidate", "approved_reference", "approved_post_asset", "rejected_identity_drift", "rejected_quality", "rejected_policy", "published", "archived"];
   const platformOptions = ["", "Instagram", "TikTok", "Threads"];
-  const assetQuickLanes = [
-    { label: "All", status: "", count: assets.length },
-    { label: "Raw", status: "raw_generation", count: assets.filter((asset) => asset.status === "raw_generation").length },
-    { label: "Candidate", status: "candidate", count: assets.filter((asset) => asset.status === "candidate").length },
-    { label: "Post", status: "approved_post_asset", count: assets.filter((asset) => asset.status === "approved_post_asset").length },
-    { label: "Reference", status: "approved_reference", count: assets.filter((asset) => asset.status === "approved_reference").length },
-    { label: "Published", status: "published", count: assets.filter((asset) => asset.status === "published").length }
-  ];
-  const assetRecipeLabel = (recipe: PromptRecipe) => `${formatDate(recipe.created_at)} · ${compactInlineText(recipe.final_prompt, 48) || recipe.id.replace("prompt_recipe_", "recipe ")}`;
+  const assetRecipeLabel = (recipe: PromptRecipe) => treatmentLabel(recipe, data);
   const activeFilterCount = [characterId, statusFilter, platformFit, assetQuery.trim()].filter(Boolean).length;
 
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <h1>Portfolio</h1>
         </div>
@@ -5425,16 +5325,15 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
         <article className="settings-preview generation-engine-panel">
           <div className="section-heading">
             <h2>Production engine</h2>
-            <button type="button" onClick={() => navigate("/settings")}>Open Studio Ops</button>
+            <button type="button" onClick={() => navigate("/settings?section=providers")}>Providers</button>
           </div>
           <div className="generation-engine-summary">
-            <span>Routing</span>
             <strong>{providerOverride === "auto" ? "Default studio setup" : "Manual studio setup"}</strong>
             <small>{selectedEngine.ready ? "Ready for production" : "Setup needs attention in Studio Ops"}</small>
           </div>
           <details className="asset-route-drawer generation-engine-drawer">
             <summary>Change production engine</summary>
-            <div className="generation-engine-grid" role="list" aria-label="Production setup choices">
+            <div className="generation-engine-grid" role="group" aria-label="Production setup choices">
               {engineOptions.map((engine) => (
                 <button
                   key={engine.value}
@@ -5453,12 +5352,12 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
           </details>
         </article>
       </section>
-      </details><section className="asset-workbench">
+      </details><section className={`asset-workbench${inspecting && selectedAsset ? " inspecting" : ""}`}>
         <article className="settings-preview asset-controls">
           <div className="asset-filter-heading">
             <h2>Filters</h2>
-            <span>{activeFilterCount ? `${activeFilterCount} active` : "All shots"}</span>
-            <button type="button" onClick={() => { void clearAssetFilters(); }} disabled={!activeFilterCount}>Reset</button>
+            {activeFilterCount > 0 && <span>{activeFilterCount} active</span>}
+            {activeFilterCount > 0 && <button type="button" onClick={() => { void clearAssetFilters(); }}>Reset</button>}
           </div>
           <div className="form-stack asset-filter-grid">
             <label>Search<input type="search" value={assetQuery} onChange={(event) => applyAssetSearch(event.target.value)} placeholder="Talent, treatment, status" /></label>
@@ -5468,29 +5367,26 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
           </div>
         </article>
         <article className="settings-preview asset-grid-panel">
-          <div className="section-heading"><h2>Shots</h2><span>{visibleAssets.length}/{assets.length}</span></div>
-          <div className="asset-lane" aria-label="Asset status lanes">
-            {assetQuickLanes.map((lane) => (
-              <button key={lane.label} className={statusFilter === lane.status ? "selected" : ""} type="button" onClick={() => applyFilters(lane.status, platformFit)}>
-                <span>{lane.label}</span>
-                <strong>{lane.count}</strong>
-              </button>
-            ))}
-          </div>
+          <div className="section-heading"><h2>Shots</h2><span>{visibleAssets.length === assets.length ? assets.length : `${visibleAssets.length} of ${assets.length}`}</span></div>
           {assets.length === 0 ? <EmptyState title="No portfolio shots yet" body="Prepare a creative treatment, then start the first production." /> : visibleAssets.length === 0 ? <EmptyState title="No matching shots" body="Change filters or start a new production." /> : (
             <div className="asset-grid">
-              {visibleAssets.map((asset) => (
-                <button key={asset.id} className={`asset-card ${selectedAsset?.id === asset.id ? "selected" : ""}`} type="button" onClick={() => { setSelectedAssetId(asset.id); if (window.matchMedia("(max-width: 900px)").matches) document.querySelector(".asset-detail-panel")?.scrollIntoView({block:"start"}) }}>
-                  <img src={`${apiBaseUrl()}/api/assets/${asset.id}/file`} alt={safeAssetAltText(asset.latestAnalysis?.alt_text, `Portfolio shot from ${formatDate(asset.created_at)}`)} />
+              {pageAssets.map((asset) => (
+                <button key={asset.id} className={`asset-card ${selectedAsset?.id === asset.id ? "selected" : ""}`} type="button" aria-pressed={selectedAsset?.id === asset.id} onClick={() => selectShot(asset.id)}>
+                  <img loading="lazy" src={`${apiBaseUrl()}/api/assets/${asset.id}/file`} alt={safeAssetAltText(asset.latestAnalysis?.alt_text, `Portfolio shot from ${formatDate(asset.created_at)}`)} />
                   <span><strong>{assetStatusLabel(asset.status)}</strong><small>{formatDate(asset.created_at)}</small></span>
-                  {asset.latestAnalysis && <em>{asset.latestAnalysis.identity_notes || "Check unavailable"}</em>}
+
                 </button>
               ))}
             </div>
           )}
+          {pages > 1 && <nav className="shot-pages" aria-label="Shot pages">
+            <button disabled={!page} onClick={() => changePage(page - 1)}>Previous</button>
+            <span aria-live="polite">{page + 1} / {pages}</span>
+            <button disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>Next</button>
+          </nav>}
         </article>
-        <article className="settings-preview asset-detail-panel">
-          <div className="section-heading"><h2>Portfolio Review</h2></div>
+        <article className="settings-preview asset-detail-panel" tabIndex={-1}>
+          <div className="section-heading"><h2>Shot details</h2><button className="show-grid" onClick={showGrid}>All shots</button></div>
           {!selectedAsset ? <EmptyState title="No portfolio shot selected" body="Select or produce a shot to inspect it." /> : (
             <div className="asset-detail">
               <img src={`${apiBaseUrl()}/api/assets/${selectedAsset.id}/file`} alt={safeAssetAltText(selectedAsset.latestAnalysis?.alt_text, "Selected portfolio shot")} />
@@ -5512,9 +5408,9 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
                     <span><strong>{selectedAsset.latestAnalysis.story_fit_score ?? "—"}</strong><small>Story fit</small></span>
                   </div>
                   <p>{selectedAsset.latestAnalysis.identity_notes}</p>
-                  <strong>Quality issues</strong>
+                  {selectedAsset.latestAnalysis.quality_issues.length > 0 && <strong>Quality issues</strong>}
                   <ul>{selectedAsset.latestAnalysis.quality_issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
-                  <strong>Suggested fixes</strong>
+                  {selectedAsset.latestAnalysis.suggested_prompt_fixes.length > 0 && <strong>Suggested fixes</strong>}
                   <ul>{selectedAsset.latestAnalysis.suggested_prompt_fixes.map((fix) => <li key={fix}>{fix}</li>)}</ul>
                   <small>Platform fit: {selectedAsset.latestAnalysis.platform_fit.join(", ") || "Not scored"}</small>
                   <small>Recommended: {selectedAsset.latestAnalysis.recommended_action}</small>
@@ -5764,6 +5660,9 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
     }
   }
 
+  if (!data.board && !error) return <section className="va-page">
+    <header className="va-header"><h1>{title}</h1></header><p role="status">Loading audience…</p>
+  </section>;
   if (data.board && !data.board.events.some(event => event.published_at)) {
     return <section className="va-page"><header className="va-header"><h1>Audience</h1></header>
       <div className="va-panel va-padding"><h2>No live posts yet</h2>
@@ -5771,7 +5670,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
   }
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <h1>{title}</h1>
         </div>
@@ -5820,7 +5719,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
           </article>
 
           <article className="settings-preview feedback-queue">
-            <div className="section-heading"><h2>Live Placements</h2><span>{feedbackEvents.length}</span></div>
+            <div className="section-heading"><h2>Live posts</h2><span>{feedbackEvents.length}</span></div>
             {feedbackEvents.length === 0 ? (
               <EmptyState title="No live placements" body="Mark a social package live from Publishing before logging audience response." />
             ) : (
@@ -5841,7 +5740,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
 
         <article className="settings-preview audience-debrief-panel">
           <div className="section-heading">
-            <h2>Audience Debrief</h2>
+            <h2>Audience response</h2>
             <button type="button" onClick={runReflection} disabled={!debriefFeedbackId || actionPending === `reflection:${debriefFeedbackId}`}>
               Debrief Audience Response
             </button>
@@ -5933,7 +5832,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
 
       <section className="settings-preview audience-strategy-board">
         <div className="section-heading">
-          <h2>Strategy / Star Board</h2>
+          <h2>Talent strategy</h2>
           <button type="button" onClick={() => navigate("/talent")}>Open Roster</button>
         </div>
         <div className="strategy-summary-grid">
@@ -5943,7 +5842,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
           <article><span>At risk</span><strong>{strategyBoard.summary.riskCount}</strong></article>
         </div>
         <div className="strategy-lanes">
-          {strategyBoard.lanes.map((lane) => (
+          {strategyBoard.lanes.filter(lane => lane.talent.length > 0).map((lane) => (
             <article className={`strategy-lane ${lane.id}`} key={lane.id}>
               <div className="strategy-lane-heading">
                 <span>{lane.label}</span>
@@ -5982,7 +5881,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
 
       <section className="feedback-workbench audience-log-workbench">
         <article className="settings-preview feedback-dossier audience-log-panel">
-          <div className="section-heading"><h2>Log New Response</h2></div>
+          <div className="section-heading"><h2>Log response</h2></div>
           {!selectedEvent ? (
             <EmptyState title="No event selected" body="Open Publishing and mark a draft published first." />
           ) : (
@@ -6024,7 +5923,7 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
 function PlaceholderPage({ title }: { title: string }) {
   return (
     <>
-      <header className="topbar page-heading">
+      <header className="page-heading">
         <div>
           <h1>{title}</h1>
         </div>
@@ -6088,7 +5987,10 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
     finishedOutputNodeIds: "",
     defaultForTiers: "sfw_standard"
   });
-  const [settingsView, setSettingsView] = useState<SettingsView>("overview");
+  const section = searchParamsFrom().get("section");
+  function setSettingsView(view: SettingsView) {
+    if (view !== settingsView) navigate(view === "overview" ? "/settings" : "/settings?section=" + view);
+  }
   const [workflowEditorOpen, setWorkflowEditorOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -6391,13 +6293,15 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
   const selectedManualRecipe = characterManualRecipes.find((recipe) => recipe.id === manualPromptRecipeId);
   const selectedManualAsset = characterManualAssets.find((asset) => asset.id === manualAssetId);
   const packageAssetLabel = selectedManualAsset?.status === "candidate" ? "Approve + Create Package" : "Create Social Package";
-  const recipeLabel = (recipe: PromptRecipe) => `${formatDate(recipe.created_at)} · ${compactInlineText(recipe.final_prompt, 54) || recipe.id.replace("prompt_recipe_", "recipe ")}`;
+  const recipeLabel = (recipe: PromptRecipe) => treatmentLabel(recipe, data);
   const assetLabel = (asset: ImageAsset) => `${formatDate(asset.created_at)} · ${asset.status.replaceAll("_", " ")} · ${asset.provider ?? "local"}`;
-  const activeWorkflow = workflows.find((workflow) => workflow.id === workflowForm.id);
   const selectedPhotographyProfile = photographyProfiles.find((profile) => profile.id === photographyProfileId) ?? photographyProfiles[0];
-  const settingsTabs = studioOps.tabs.map((tab) => (
-    tab.id === "workflows" && activeWorkflow ? { ...tab, detail: activeWorkflow.name } : tab
-  ));
+  const settingsView = studioOps.tabs.find(tab => tab.id === section)?.id ?? "overview";
+  const sectionNames: Record<SettingsView, string> = {
+    overview: "Overview", logs: "Logs", providers: "Providers", workflows: "Workflows",
+    photography: "Photography", automation: "Automation", manual: "Console", audit: "Audit"
+  };
+  const logs = studioOps.productionLogSummary;
   const recentProductionLogs = data.runs
     .slice()
     .sort((left, right) => new Date(right.updated_at).getTime() - new Date(left.updated_at).getTime())
@@ -6532,85 +6436,60 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
 
   return (
     <>
-      <header className="topbar page-heading">
-        <div>
-          <span className="eyebrow">Studio operations</span>
-          <h1>Studio Ops</h1>
-        </div>
+      <header className="va-header ops-heading">
+        <h1>Studio Ops</h1>
+        <span>{settings.mockProviders ? "Mock providers" : "Live providers"}</span>
       </header>
-      {message && <div className="notice">{message}</div>}
-      {error && <div className="notice error">{error}</div>}
-      <section className="ops-console" aria-label="Local operating summary">
-        <article className="ops-hero">
-          <span>Studio operations</span>
-          <h2>{studioOps.headline}</h2>
-          <p>{studioOps.primaryQuestion}</p>
-          <div className="button-stack">
-            <button className="primary-action" type="button" onClick={() => setSettingsView("logs")}>Open Production Logs</button>
-            <button type="button" onClick={() => navigate("/runs")}>Open Full Index</button>
-          </div>
-        </article>
-        <div className="ops-stat-grid">
-          {studioOps.overviewCards.map((card) => (
-            <article key={card.label}>
-              <span>{card.label}</span>
-              <strong>{card.value}</strong>
-              <p>{card.detail}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-      <section className="settings-switcher" aria-label="Studio Ops sections">
-        {settingsTabs.map((tabItem) => (
-          <button
-            key={tabItem.id}
-            type="button"
-            className={settingsView === tabItem.id ? "selected" : ""}
-            onClick={() => setSettingsView(tabItem.id)}
-          >
-            <span>{tabItem.label}</span>
-            <strong>{tabItem.value}</strong>
-            <small>{tabItem.detail}</small>
+      <nav className="ops-sections" aria-label="Studio Ops sections">
+        {studioOps.tabs.map(({id}) => (
+          <button key={id} type="button" aria-pressed={settingsView === id} onClick={() => setSettingsView(id)}>
+            {sectionNames[id]}
           </button>
         ))}
-      </section>
-      {settingsView === "overview" && (
-        <section className="settings-grid settings-workbench studio-ops-overview">
-          <article className="settings-preview settings-primary-panel">
-            <div className="section-heading"><h2>Overview</h2><span>{data.health?.ok ? "Online" : "Check"}</span></div>
-            <dl>
-              <div><dt>API</dt><dd>{studioOps.technicalAudit.api.service} · {studioOps.technicalAudit.api.ok ? "online" : "offline"}</dd></div>
-              <div><dt>Local storage</dt><dd>{studioOps.technicalAudit.api.dataDir ?? "Not reported"}</dd></div>
-              <div><dt>Provider mode</dt><dd>{settings.mockProviders ? "Mock providers" : "Live provider routing"}</dd></div>
-              <div><dt>Recent failure</dt><dd>{studioOps.productionLogSummary.latestFailure ? studioOps.productionLogSummary.latestFailure.title : "None"}</dd></div>
-            </dl>
+      </nav>
+      {message && <div role="status" className="notice">{message}</div>}
+      {error && <div role="alert" className="notice error">{error}</div>}
+      {settingsView === "overview" && <>
+        <dl className="ops-summary">
+          <div><dt>API</dt><dd>{data.health?.ok ? "Online" : "Offline"}</dd></div>
+          <div><dt>Providers ready</dt><dd>{settings.mockProviders ? "Mock" : configuredProviderCount}</dd></div>
+          <div><dt>Scheduler</dt><dd>{automationStatus?.schedulerEnabled ? "On" : "Off"}</dd></div>
+          <div><dt>Active jobs</dt><dd>{logs.active}</dd></div>
+        </dl>
+        <section className="ops-panels">
+          <article className="settings-preview">
+            <div className="section-heading"><h2>Production</h2><button type="button" onClick={() => navigate("/runs")}>All logs</button></div>
+            <div className="ops-links">
+              <button onClick={() => navigate("/runs?status=needs_review")}>Awaiting review <strong>{logs.review}</strong></button>
+              <button onClick={() => navigate("/runs?status=failed")}>Failed <strong>{logs.failed}</strong></button>
+            </div>
+            {logs.latestFailure && <button className="ops-failure" onClick={() => navigate("/runs/" + logs.latestFailure!.id)}><small>Latest failure</small>{logs.latestFailure.title}</button>}
           </article>
           <article className="settings-preview provider-readiness-panel">
-            <div className="section-heading"><h2>Provider Readiness</h2><span>{configuredProviderCount}</span></div>
+            <div className="section-heading"><h2>Providers</h2><button onClick={() => setSettingsView("providers")}>Configure</button></div>
             <div className="compact-list">
-              {studioOps.providerReadiness.map((provider) => (
+              {studioOps.providerReadiness.filter(provider => provider.label !== "Mock providers").map((provider) => (
                 <div key={provider.label}>
                   <strong>{provider.label}</strong>
-                  <small>{provider.status} · {provider.detail}</small>
+                  <small>{provider.status}{provider.detail && " · " + provider.detail}</small>
                 </div>
               ))}
             </div>
           </article>
         </section>
-      )}
+      </>}
       {settingsView === "logs" && (
-        <section className="settings-grid settings-workbench studio-ops-logs">
+        <section className="ops-panels studio-ops-logs">
           <article className="settings-preview settings-primary-panel">
-            <div className="section-heading"><h2>Production Logs</h2><span>{studioOps.productionLogSummary.total}</span></div>
+            <div className="section-heading"><h2>Production logs</h2><span>{studioOps.productionLogSummary.total}</span></div>
             <dl>
               <div><dt>Active</dt><dd>{studioOps.productionLogSummary.active}</dd></div>
               <div><dt>Review gates</dt><dd>{studioOps.productionLogSummary.review}</dd></div>
               <div><dt>Failed</dt><dd>{studioOps.productionLogSummary.failed}</dd></div>
-              <div><dt>Full index</dt><dd><button type="button" onClick={() => navigate("/runs")}>Open Production Log Index</button></dd></div>
             </dl>
           </article>
           <article className="settings-preview ops-log-ledger">
-            <div className="section-heading"><h2>Recent Logs</h2><button type="button" onClick={() => navigate("/runs")}>Open all</button></div>
+            <div className="section-heading"><h2>Recent logs</h2><button type="button" onClick={() => navigate("/runs")}>Open all</button></div>
             {recentProductionLogs.length === 0 ? (
               <EmptyState title="No production logs" body="Production logs will appear after studio work starts." />
             ) : (
@@ -6627,9 +6506,9 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
         </section>
       )}
       {settingsView === "providers" && (
-        <section className="settings-grid settings-workbench routing-workbench">
+        <section className="ops-panels routing-workbench">
           <article className="settings-preview settings-primary-panel">
-            <div className="section-heading"><h2>Providers + Routing</h2><span>{routingDirty ? "Unsaved" : "Saved"}</span></div>
+            <div className="section-heading"><h2>Provider routing</h2><span>{routingDirty ? "Unsaved" : "Saved"}</span></div>
             <div className="form-stack">
               <label className="checkbox-row">
                 <input type="checkbox" checked={settings.mockProviders} onChange={(event) => update({ mockProviders: event.target.checked })} />
@@ -6663,7 +6542,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
             </div>
           </article>
           <article className="settings-preview provider-matrix">
-            <div className="section-heading"><h2>Provider Settings</h2><span>{configuredProviderCount}</span></div>
+            <div className="section-heading"><h2>Provider settings</h2><span>{configuredProviderCount}</span></div>
             <details className="provider-drawer">
               <summary><span>Hermes</span><strong>{settings.hasHermesApiKey ? "Key saved" : "No key"}</strong></summary>
               <div className="form-stack">
@@ -6708,7 +6587,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
         </section>
       )}
       {settingsView === "workflows" && (
-        <section className="settings-grid settings-workbench workflow-workbench">
+        <section className="ops-panels workflow-workbench">
           <article className="settings-preview workflow-ledger-panel">
             <div className="section-heading"><h2>Comfy workflows</h2><span>{workflows.length}</span></div>
             {workflows.length === 0 ? (
@@ -6774,9 +6653,9 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
         </section>
       )}
       {settingsView === "photography" && (
-        <section className="settings-grid settings-workbench photography-workbench">
+        <section className="ops-panels photography-workbench">
           <article className="settings-preview settings-primary-panel photography-profile-summary">
-            <div className="section-heading"><h2>Photography Direction</h2><span>{selectedPhotographyProfile?.status ?? "Not configured"}</span></div>
+            <div className="section-heading"><h2>Photography direction</h2><span>{selectedPhotographyProfile?.status ?? "Not configured"}</span></div>
             {selectedPhotographyProfile ? <>
               <label>House profile
                 <select value={selectedPhotographyProfile.id} onChange={(event) => setPhotographyProfileId(event.target.value)}>
@@ -6795,7 +6674,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
             </> : <EmptyState title="No photography profile" body="Seed a house photography profile through the API before production." />}
           </article>
           {selectedPhotographyProfile && <article className="settings-preview photography-profile-editor">
-            <div className="section-heading"><h2>Capture + Finish</h2><span>v{selectedPhotographyProfile.version}</span></div>
+            <div className="section-heading"><h2>Capture and finish</h2><span>v{selectedPhotographyProfile.version}</span></div>
             <div className="form-stack">
               <div className="metric-grid">
                 <label>Camera model<input value={selectedPhotographyProfile.capture.cameraModel} onChange={(event) => updatePhotographyProfile((profile) => ({...profile,capture:{...profile.capture,cameraModel:event.target.value}}))} /></label>
@@ -6817,7 +6696,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
         </section>
       )}
       {settingsView === "audit" && (
-        <section className="settings-grid settings-workbench studio-ops-audit">
+        <section className="ops-panels studio-ops-audit">
           <article className="settings-preview settings-primary-panel">
             <div className="section-heading"><h2>Technical Audit</h2><span>Raw state</span></div>
             <dl>
@@ -6829,7 +6708,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
             </dl>
           </article>
           <article className="settings-preview technical-audit-panel">
-            <div className="section-heading"><h2>IDs and Payload Snapshots</h2></div>
+            <div className="section-heading"><h2>IDs and payloads</h2></div>
             <div className="technical-audit-grid">
               <section>
                 <span>Production Log IDs</span>
@@ -6848,7 +6727,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
                 <pre>{JSON.stringify(studioOps.technicalAudit.assetIds, null, 2)}</pre>
               </section>
               <section>
-                <span>Provider Settings Snapshot</span>
+                <span>Provider settings Snapshot</span>
                 <pre>{JSON.stringify(settings, null, 2)}</pre>
               </section>
               <section>
@@ -6860,7 +6739,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
         </section>
       )}
       {settingsView === "automation" && (
-        <section className="settings-grid settings-workbench automation-workbench">
+        <section className="ops-panels automation-workbench">
           <article className="settings-preview settings-primary-panel">
             <div className="section-heading"><h2>Scheduler</h2><span>{automationDirty ? "Unsaved" : "Saved"}</span></div>
             <div className="form-stack">
@@ -6912,9 +6791,9 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
         </section>
       )}
       {settingsView === "manual" && (
-        <section className="settings-grid settings-workbench manual-workbench">
+        <section className="ops-panels manual-workbench">
           <article className="settings-preview settings-primary-panel">
-            <div className="section-heading"><h2>Production Console</h2></div>
+            <div className="section-heading"><h2>Production console</h2></div>
             <div className="form-stack">
               <label>Talent<select value={manualCharacterId} onChange={(event) => setManualCharacterId(event.target.value)}>{characters.map((character) => <option key={character.id} value={character.id}>{displayModelName(character.name)}</option>)}</select></label>
               <dl>
@@ -6930,7 +6809,7 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
             </div>
           </article>
           <article className="settings-preview">
-            <div className="section-heading"><h2>Targeted Production</h2></div>
+            <div className="section-heading"><h2>Targeted production</h2></div>
             <div className="form-stack">
               <label>Creative treatment
                 <select value={manualPromptRecipeId} onChange={(event) => setManualPromptRecipeId(event.target.value)} disabled={characterManualRecipes.length === 0}>
@@ -7036,7 +6915,7 @@ export function App() {
 
   return (
     <AppShell data={data} error={error} path={path} navigate={navigate}>
-      <Fragment key={url}>{content}</Fragment>
+      <Fragment key={path === "/settings" ? path : url}>{content}</Fragment>
     </AppShell>
   );
 }

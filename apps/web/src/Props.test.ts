@@ -25,3 +25,11 @@ it("keeps retakes together and respects the four-booking break",()=>{
   expect(scenes.some(s=>pick(s,recent))).toBe(false);
   expect(scenes.some(s=>pick(s,[...recent,frame(4)]))).toBe(true);
 });
+
+it("suggests only matching categories and respects explicit outfit choices",()=>{
+  const knit={...mug,item:{...mug.item!,category:"wardrobe" as const}};
+  const scenes=Array.from({length:60},(_,i)=>"studio "+i);
+  expect(scenes.some(s=>occasionalItem([knit],s,[],"owner","wardrobe"))).toBe(true);
+  expect(scenes.some(s=>occasionalItem([knit],s+" wearing an apron",[],"owner","wardrobe"))).toBe(false);
+  expect(scenes.some(s=>occasionalItem([knit],s,[],"owner","location"))).toBe(false);
+});

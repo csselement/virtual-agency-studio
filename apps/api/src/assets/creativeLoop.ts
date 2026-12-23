@@ -38,7 +38,7 @@ import { RunService } from "../runs/runService";
 import { attachSceneAsset } from "../life/repositories";
 import { createArchivalDerivative } from "../photography/metadata";
 import { getDefaultPhotographyProfile, getPhotographyProfile, type PhotographyProfileRecord } from "../photography/profiles";
-import { frameFor, photoPrompt, referencePhoto } from "../providers/referencePhoto";
+import { frameFor, photoPrompt, referencePhoto, resolveContinuity, type Continuity } from "../providers/referencePhoto";
 import { saveAssetFile } from "../storage";
 
 // The provider receives this sheet only for review. Keep the original shot for
@@ -54,6 +54,19 @@ export async function objectComparison(shotPath:string | Buffer, propPath:string
       {input:shot.data,left:0,top:Math.floor((height-shot.info.height)/2)},
       {input:prop.data,left:shot.info.width+16,top:Math.floor((height-prop.info.height)/2)}
     ]).png().toBuffer();
+}
+
+async function libraryComparison(shotPath:string, paths:string[]) {
+  const background="#272727";
+  const shot=await sharp(shotPath).rotate().resize(960,1120,{fit:"inside"}).png().toBuffer({resolveWithObject:true});
+  const height=Math.max(shot.info.height,paths.length*280);
+  const row=Math.floor(height/paths.length);
+  const panels=await Promise.all(paths.map(async(path,i)=>({
+    input:await sharp(path).rotate().resize(420,row-12,{fit:"contain",background}).png().toBuffer(),
+    top:i*row+6,left:shot.info.width+16
+  })));
+  return sharp({create:{width:shot.info.width+436,height,channels:3,background}})
+    .composite([{input:shot.data,left:0,top:Math.floor((height-shot.info.height)/2)},...panels]).png().toBuffer();
 }
 
 const assetStates = new Set([
@@ -368,16 +381,20 @@ export async function generateImageFromPromptRecipe(
   const nativeReference = settings.comfyuiCloudBaseUrl.replace(/\/$/,"") === "https://cloud.comfy.org" &&
     !settings.mockProviders && route.providers[0] === "comfyui-cloud" &&
     configured?.id === "comfy_workflow_faceid_instantid_sfw" && !routingInput.loraModelId;
-  const options = (recipe.recipe as {generationSettings?:{propId?:string;propDescription?:string}})?.generationSettings;
-  const prop = options?.propId ? allReferences.find(r=>r.id===options.propId && r.role==="prop" && r.status!=="rejected" && r.item?.mode!=="archived") : undefined;
-  const description = typeof options?.propDescription === "string" ? options.propDescription.trim().slice(0,300) : prop?.item?.details ?? "";
-  if (options?.propId && (!prop || !description || !nativeReference || !profileReferenceImage || recipe.experience_scene_id)) {
-    const error = "Select a valid object, its visible details and a supported reference photography setup.";
+  let resolved:ReturnType<typeof resolveContinuity>;
+  try {
+    resolved = resolveContinuity(recipe.recipe,allReferences);
+    if (resolved.length && (!nativeReference || !profileReferenceImage || recipe.experience_scene_id)) {
+      throw Error("Library references require a portrait and a supported reference photography setup.");
+    }
+  } catch(e) {
+    const error = (e as Error).message;
     runService.failRun(run.id,error);
     return {run:currentRun(),error};
   }
+  const continuity=resolved.map(r=>r.entry);
   const activeComfyWorkflow = applyPhotographyFinishToWorkflow(
-    nativeReference && configured ? referencePhoto(configured, frame, !!prop) : configured,
+    nativeReference && configured ? referencePhoto(configured, frame, continuity.map(e=>e.category)) : configured,
     photographyProfile
   );
   const workflowIdentityMethod = String((activeComfyWorkflow as unknown as Record<string, unknown> | null)?.identity_method ?? "");
@@ -388,7 +405,7 @@ export async function generateImageFromPromptRecipe(
     "IDENTITY LOCK: preserve the same person in this scene using the approved reference image as the face anchor. Keep bone structure, eye shape, nose shape, mouth shape, jawline, and complexion continuity as the same person. Do not reinterpret facial identity.";
   const strictIdentityNegativeAppend =
     "different person, changed identity, wrong face, identity swap, face mismatch, incorrect face, non-matching identity";
-  const inputs = identityReferenceImage ? [identityReferenceImage,...(prop ? [prop] : [])] : [];
+  const inputs = identityReferenceImage ? [identityReferenceImage,...resolved.map(r=>r.image)] : [];
   const referenceImages = inputs.map(r=>({
     id:r.id,path:join(config.dataDir,r.file_path),originalName:r.original_name,mimeType:r.mime_type
   }));
@@ -406,7 +423,8 @@ export async function generateImageFromPromptRecipe(
     identityPackVersion: identityPack?.version ?? null,
     enforcementMode,
     faceThreshold: identityPack?.face_threshold ?? null,
-    prop: prop ? {id:prop.id, name:prop.item?.name ?? prop.original_name, description} : undefined,
+    continuity,
+    prop:continuity.find(e=>e.category==="prop"),
     referenceImages: inputs.map(({id,sha256,role}) => ({ id,sha256,role })),
     workflow: activeComfyWorkflow ? {
       id: activeComfyWorkflow.id,
@@ -451,7 +469,7 @@ export async function generateImageFromPromptRecipe(
     ? `IDENTITY LORA: ${String(selectedLora.trigger_token)}. Preserve this trained character identity exactly; vary only the approved scene, expression, pose, and wardrobe.`
     : "";
   const request = {
-    prompt: nativeReference && !recipe.experience_scene_id ? photoPrompt(recipe.recipe, direction, prompt, promptSuffix, prop ? description : "") : [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n"),
+    prompt: nativeReference && !recipe.experience_scene_id ? photoPrompt(recipe.recipe, direction, prompt, promptSuffix, continuity) : [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n"),
     negativePrompt: requiresComfyIdentityReference
       ? [negativePrompt, strictIdentityNegativeAppend].filter(Boolean).join(", ")
       : negativePrompt,
@@ -653,7 +671,7 @@ export async function generateImageFromPromptRecipe(
     } catch (error) {
       const message = error instanceof Error ? error.message : "Image generation failed";
       const updatedJob = updateProviderJob(db, job.id, { status: "failed", response: { error: message } });
-      const fallback = !prop && index < route.providers.length - 1 ? fallbackReason(error) : null;
+      const fallback = !continuity.length && index < route.providers.length - 1 ? fallbackReason(error) : null;
       lastError = message;
       if (fallback) {
         runService.appendRunEvent(run.id, "provider.fallback", `Falling back after ${provider.name}: ${fallback}`, {
@@ -683,7 +701,8 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
   }
   const mock = asset.provider === "mock-image-generation" && provider.name === "mock-image-analysis";
   const pack = asset.identity_pack_id ? getIdentityPack(db, asset.identity_pack_id) : undefined;
-  const manifest = asset.generation_manifest as {previewOnly?:boolean;faceThreshold?:number;prop?:{id:string;description:string};referenceImages?: {id:string;sha256?:string}[];frame?: {width:number;height:number}};
+  const manifest = asset.generation_manifest as {continuity?:Continuity[];previewOnly?:boolean;faceThreshold?:number;prop?:{id:string;description:string};referenceImages?: {id:string;sha256?:string}[];frame?: {width:number;height:number}};
+  const library=manifest?.continuity?.some(e=>e.category!=="prop") ? manifest.continuity : [];
   const source = manifest?.referenceImages?.[0];
   const references = asset.character_id ? listReferenceImages(db, asset.character_id) : [];
   const face = source
@@ -692,8 +711,11 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
   const run = runService.createRun({ characterId: asset.character_id, type: "image_analysis", title: "Image Analysis" });
   runService.updateRunStatus(run.id, "running");
   const request = {
+    checkSingleHandle: /\b(?:one|single|1)\s+(?:[\w-]+\s+){0,3}handle\b/i.test(manifest?.prop?.description ?? "") &&
+      /\b(mug|cup)\b/i.test(manifest?.prop?.description ?? ""),
     assetId, imagePath: asset.file_path ? join(config.dataDir,asset.file_path) : undefined,
-    prompt: manifest?.prop ? asset.original_prompt?.replace(manifest.prop.description,"[see right panel]") : asset.original_prompt ?? undefined
+    prompt: library.length ? library.reduce((text,e)=>text.replace(e.description,"[see "+e.category+" panel]"),asset.original_prompt ?? "") :
+      manifest?.prop ? asset.original_prompt?.replace(manifest.prop.description,"[see right panel]") : asset.original_prompt ?? undefined
   };
   const job = insertProviderJob(db, { runId:run.id, provider:provider.name, status:"submitted", request });
   runService.appendRunEvent(run.id,"provider.requested",`Requested image analysis from ${provider.name}.`,{assetId,providerJobId:job.id});
@@ -705,6 +727,20 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
         ? evaluateIdentity(config.identityEvaluatorUrl,join(config.dataDir,face.file_path),request.imagePath) : null,
       (async () => {
         if (!mock && provider.name === "mock-image-analysis") throw Error("A live reviewer is required for real images.");
+        const reversedPng = request.checkSingleHandle && request.imagePath && provider.name==="comfy-qwen3-vl"
+          ? await sharp(request.imagePath).rotate().flop().png().toBuffer() : undefined;
+        if (library.length && request.imagePath) {
+          const paths=library.map((entry,i)=>{
+            const expected=manifest.referenceImages?.[i+1];
+            const ref=references.find(r=>r.id===expected?.id && r.id===entry.id && r.role==="prop" &&
+              r.status!=="rejected" && r.sha256 && r.sha256===expected.sha256);
+            if (!ref || provider.name!=="comfy-qwen3-vl") throw Error("Library comparison unavailable.");
+            return join(config.dataDir,ref.file_path);
+          });
+          return provider.analyzeImage({...request,reversedPng,comparisonPng:await libraryComparison(request.imagePath,paths),
+            categories:library.map(e=>e.category),
+            requiredHandleSide:manifest.prop?.description.match(/\bhandle (?:on |to )?(?:the )?(right|left)\b/i)?.[1]?.toLowerCase() as "right"|"left"|undefined});
+        }
         if (manifest?.prop && request.imagePath) {
           const expected = manifest.referenceImages?.[1];
           const prop = references.find(r=>r.id===manifest.prop?.id && r.id===expected?.id && r.role==="prop" &&
@@ -713,7 +749,7 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
           const comparisonPng = await objectComparison(request.imagePath,join(config.dataDir,prop.file_path));
           const side = manifest.prop.description.match(/\bhandle (?:on |to )?(?:the )?(right|left)\b/i)?.[1]?.toLowerCase();
           const requiredHandleSide = side === "right" || side === "left" ? side : undefined;
-          return provider.analyzeImage({...request,comparisonPng,requiredHandleSide});
+          return provider.analyzeImage({...request,reversedPng,comparisonPng,requiredHandleSide});
         }
         return provider.analyzeImage(request);
       })().then(result=>({result,error:null})).catch((e:unknown)=>({result:null,error:e instanceof Error ? e.message : "Review failed"})),
@@ -735,19 +771,22 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
     const wrongSize = !mock && (!dimensions || (manifest?.frame &&
       (manifest.frame.width !== dimensions.width || manifest.frame.height !== dimensions.height)));
     const qualityIssues = [...(result?.qualityNotes ?? [])];
-    const object = manifest?.prop ? (result?.metadata.objectComparison === true ? result.metadata.objectMatch ?? "uncertain" : "uncertain") : null;
+    const checks = result?.metadata.checks as Record<string,{verdict:string;note:string}>|undefined;
+    const verdicts=library.map(e=>checks?.[e.category]?.verdict ?? "uncertain");
+    const object = !library.length && manifest?.prop ? (result?.metadata.objectComparison === true ? result.metadata.objectMatch ?? "uncertain" : "uncertain") : null;
     const side = result?.metadata.handleSide;
     const sideNote = result?.metadata.requiredHandleSide && side ? ` · Handle ${side}` : "";
     const objectNote = object ? `Object · ${object}${sideNote} — ${result?.metadata.objectNotes || "Check the reference."}` : "";
     if (object && object !== "match") qualityIssues.push(objectNote);
     if (wrongSize) qualityIssues.push("Output dimensions could not be verified against the requested frame.");
     const gate = faceFailed ? "failed_face" : !available ? "review_unavailable" :
-      wrongSize || object === "mismatch" || quality < 75 || story < 70 ? "failed_quality" : verified && object !== "uncertain" ? "passed" : "needs_human_review";
+      wrongSize || verdicts.includes("mismatch") || object === "mismatch" || quality < 75 || story < 70 ? "failed_quality" : verified && !verdicts.includes("uncertain") && object !== "uncertain" ? "passed" : "needs_human_review";
     const identityMatch = mock ? "strong" : faceFailed ? "failed" : verified ? "verified" : similarity == null ? "unavailable" : threshold != null ? "within_threshold" : "uncalibrated";
     const identityNotes = mock ? "Simulated check" : comparison?.faceCount != null && comparison.faceCount !== 1
       ? `Detected ${comparison.faceCount} faces. One is required.` : similarity == null ? "Face comparison unavailable."
       : `Face similarity ${similarity.toFixed(3)} · ${threshold == null ? "No calibrated threshold" : "Threshold " + threshold.toFixed(3)}`;
-    const summary = faceFailed ? "Face check failed" : available ? `Quality ${quality}/100 · Story fit ${story}/100${object==="match" ? " · "+objectNote : ""}` : "Visual check unavailable. Retry the check.";
+    const libraryNote = library.length ? " · "+verdicts.filter(v=>v==="match").length+"/"+library.length+" references confirmed" : "";
+    const summary = faceFailed ? "Face check failed" : available ? `Quality ${quality}/100 · Story fit ${story}/100${libraryNote}${object==="match" ? " · "+objectNote : ""}` : "Visual check unavailable. Retry the check.";
     const failure = review.error ?? (!available ? "Visual check incomplete" : null);
     const analysis = insertAssetAnalysis(db, {
       assetId, provider:provider.name, score:null, summary, identityMatch, identityScore,

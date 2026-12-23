@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { frameFor, referencePhoto, photoPrompt } from "./referencePhoto";
+import { resolveContinuity, frameFor, referencePhoto, photoPrompt } from "./referencePhoto";
 import { migrateLifeDatabase } from "../life/schema";
 import { migratePhotographyDatabase } from "../photography/schema";
 import { migrateDatabase } from "../db/database";
@@ -96,4 +96,24 @@ it("compares the uncut photograph on the left with the physical reference on the
   expect([...data.subarray(row,row+3)]).toEqual([255,0,0]);
   const edge = row+(info.width-1)*3;
   expect([...data.subarray(edge,edge+3)]).toEqual([0,0,255]);
+});
+
+it("keeps face first, binds each slot exactly once, and replaces default styling",()=>{
+  const graph=referencePhoto({} as ComfyWorkflowSummary,frameFor({}),["wardrobe","accessory","location","prop"]);
+  for (const [i,n] of [17,21,25,29].entries()) {
+    expect(graph.workflow[n]).toMatchObject({class_type:"LoadImage"});
+    expect(graph.workflow[n+3]).toMatchObject({inputs:{conditioning:[i?String(n-1):"8",0]}});
+  }
+  expect(graph.workflow[10]).toMatchObject({inputs:{conditioning:["32",0]}});
+  const shirt={id:"shirt",role:"prop",status:"experimental",item:{name:"Knit",details:"striped knit",category:"wardrobe"}};
+  const refs=[shirt] as Parameters<typeof resolveContinuity>[1];
+  const recipe={generationSettings:{wardrobeId:"shirt"},blocks:{scene:"Breakfast",appearance:"Style language: Linen apron."}};
+  const selected=resolveContinuity(recipe,refs);
+  const prompt=photoPrompt(recipe,"35mm","fallback","",selected.map(s=>s.entry));
+  expect(prompt).toContain("striped knit");
+  expect(prompt).not.toContain("Linen apron");
+  expect(()=>resolveContinuity({generationSettings:{locationId:"shirt"}},refs)).toThrow();
+  expect(()=>resolveContinuity(recipe,[])).toThrow();
+  refs[0].item!.mode="archived";
+  expect(()=>resolveContinuity(recipe,refs)).toThrow();
 });

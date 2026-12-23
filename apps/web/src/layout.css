@@ -1,0 +1,1151 @@
+/* The available width changes when the navigation rail docks. */
+.workspace {
+  --space: clamp(16px, 2cqi, 24px);
+  --cols: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+  --rule: 1px solid var(--line);
+}
+.va-shell .workspace :is(.page-heading, .ops-heading) {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  margin: 0 0 22px;
+  min-height: 0;
+  background: transparent;
+}
+.va-shell .workspace :is(.page-heading, .va-header, .life-heading) h1 {
+  font: 650 clamp(25px, 3.3cqi, 30px)/1.22 var(--font-sans);
+  letter-spacing: -0.038em;
+}
+.va-shell .workspace .page-heading .eyebrow {
+  display: none;
+}
+.va-shell .workspace .page-heading .text-button {
+  padding: 0 0 6px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  min-height: 28px;
+}
+.va-shell .workspace .page-heading .text-button::before {
+  content: "←";
+}
+.va-shell .workspace :is(.page-heading p, .settings-preview p, .machine-room p, .compact-list small, .timeline p) {
+  font: 400 14px/1.5 var(--font-sans);
+  color: var(--muted);
+  letter-spacing: normal;
+  text-wrap: pretty;
+}
+.va-shell .workspace .section-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin: 0 0 16px;
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+}
+.va-shell .workspace :is(.section-heading h2, .run-hero h2, .asset-hero h2, .life-section h2) {
+  margin: 0;
+  font: 600 18px/1.35 var(--font-sans);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-transform: none;
+}
+.va-shell .workspace :is(.section-heading > span, .settings-preview dt, .profile-facts dt, .ops-summary dt) {
+  font: 500 13px/1.45 var(--font-sans);
+  letter-spacing: normal;
+  color: var(--muted);
+  text-transform: none;
+}
+.va-shell .workspace :is(button, label, legend, summary, dt, h2, h3, strong, small) {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.va-shell .workspace :is(pre, code, dd, .timeline, .workflow-card, .technical-audit-grid) {
+  overflow-wrap: anywhere;
+}
+.va-shell
+  .workspace
+  :is(.form-stack, .metric-grid, .settings-action-grid, .settings-toggle-grid, .scouting-form fieldset) {
+  gap: 14px;
+}
+.va-shell .workspace :is(.form-stack, .scouting-form, .settings-preview) label {
+  color: var(--ink);
+  font: 500 14px/1.45 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.va-shell .workspace :is(.metric-grid, .settings-action-grid, .settings-toggle-grid, .technical-audit-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+.va-shell .workspace :is(button.primary-action, button.va-primary):hover:not(:disabled) {
+  color: var(--on-primary);
+  background: var(--strong);
+}
+.va-shell .workspace :is(.ops-sections, .log-status, .scouting-stepper) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 20px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.va-shell .workspace :is(.ops-sections, .log-status, .scouting-stepper) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font: 500 14px/1.4 var(--font-sans);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  white-space: nowrap;
+  width: auto;
+}
+.va-shell .workspace :is(.ops-sections, .log-status, .scouting-stepper) button:hover {
+  color: var(--ink);
+  background: var(--selected);
+}
+.va-shell
+  .workspace
+  :is(.ops-sections, .log-status, .scouting-stepper)
+  button:is([aria-pressed="true"], .active, .selected) {
+  color: var(--on-primary);
+  background: var(--primary);
+}
+.va-shell .workspace :is(.log-status, .scouting-stepper) button :is(span, strong, small, b) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  letter-spacing: normal;
+  text-transform: none;
+  min-width: auto;
+  width: auto;
+  height: auto;
+}
+.va-shell .workspace .ops-summary {
+  margin: 0 0 var(--space);
+  padding: 18px 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: var(--rule);
+  gap: 16px;
+}
+.ops-summary dd {
+  margin: 4px 0 0;
+  font: 600 22px/1.3 var(--font-sans);
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+.va-shell .workspace :is(.ops-panels, .detail-grid, .scouting-workbench, .audience-workbench) {
+  display: grid;
+  grid-template-columns: var(--cols) !important;
+  gap: var(--space);
+  align-items: start;
+  margin: 0;
+}
+.va-shell .workspace :is(.ops-panels, .detail-grid, .scouting-workbench, .audience-workbench) > * {
+  grid-column: auto !important;
+  min-height: 0;
+}
+.va-shell .workspace .ops-panels > article {
+  display: block;
+  padding: var(--space);
+  border: var(--rule);
+  background: var(--surface);
+  margin: 0;
+}
+.va-shell .workspace .ops-panels :is(.section-heading button, .inline-actions button) {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 6px 10px;
+}
+.va-shell .ops-links button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  padding: 14px 0;
+  border: none;
+  border-top: var(--rule);
+  border-radius: 0;
+}
+.ops-failure {
+  padding-top: 14px;
+  border-top: var(--rule);
+}
+.va-shell .workspace .ops-panels :is(.compact-list, dl, .ops-log-table, .workflow-ledger) {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 0;
+}
+.va-shell .workspace .ops-panels :is(.compact-list > div, dl > div, .ops-log-table button, .workflow-card) {
+  display: grid;
+  justify-content: stretch;
+  text-align: left;
+  padding: 12px 0;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  border-top: var(--rule);
+}
+.va-shell .workspace .ops-panels :is(.compact-list strong, dd, .ops-log-table strong, .workflow-card strong) {
+  font: 550 14px/1.45 var(--font-sans);
+  color: var(--ink);
+  letter-spacing: normal;
+  margin: 0;
+  white-space: normal;
+}
+.va-shell
+  .workspace
+  .ops-panels
+  :is(.compact-list small, .ops-log-table small, .workflow-card small, .provider-drawer strong) {
+  font: 400 13px/1.45 var(--font-sans);
+  color: var(--muted);
+  white-space: normal;
+}
+.va-shell .workspace .ops-panels dl > div {
+  grid-template-columns: minmax(85px, 32%) 1fr;
+  gap: 12px;
+}
+.va-shell .workspace .ops-log-table button {
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+.va-shell .workspace .ops-log-table button:hover {
+  background: var(--surface-muted);
+}
+.va-shell .workspace .workflow-card .inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.va-shell .workspace .ops-panels details {
+  background: var(--surface);
+  border: var(--rule);
+  margin-top: 10px;
+  border-radius: 8px;
+}
+.va-shell .workspace .ops-panels summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px;
+  color: var(--ink);
+}
+.ops-panels summary::before {
+  content: "›";
+  font-size: 18px;
+  line-height: 1;
+}
+.ops-panels details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.va-shell .workspace .ops-panels details .form-stack {
+  padding: 14px;
+  margin: 0;
+}
+.va-shell .workspace .ops-panels .technical-audit-grid {
+  grid-template-columns: 1fr;
+}
+.va-shell .workspace .ops-panels .technical-audit-grid pre {
+  max-height: 300px;
+  overflow: auto;
+}
+.va-shell .workspace .ops-panels .notice {
+  margin-block: 16px 0;
+}
+@container workspace (max-width: 815px) {
+  .va-shell .workspace .ops-sections {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+@container workspace (max-width: 526px) {
+  .va-shell .workspace .ops-sections,
+  .va-shell .workspace .ops-summary {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .va-shell .workspace .ops-sections button {
+    justify-content: flex-start;
+    min-height: 40px;
+  }
+  .va-shell .workspace .ops-heading span {
+    display: inline;
+  }
+}
+
+.log-index {
+  display: grid;
+  gap: 16px;
+}
+.va-shell .workspace .log-index .log-status {
+  margin: 0;
+}
+.log-matrix summary {
+  color: var(--muted);
+}
+.matrix-scroll {
+  overflow: auto;
+  margin-top: 12px;
+}
+.va-shell .log-matrix table {
+  min-width: 560px;
+  width: 100%;
+  background: var(--surface);
+}
+.va-shell .log-matrix :is(td, th) {
+  text-align: right;
+  background: var(--surface);
+  color: var(--ink);
+  border-bottom: var(--rule);
+  padding: 10px;
+  font-size: 13px;
+}
+.va-shell .log-matrix :is(td, th):first-child {
+  width: 32%;
+  text-align: left;
+}
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.log-filters label {
+  flex: 1 1 145px;
+  max-width: 100%;
+  display: grid;
+  gap: 6px;
+}
+
+.log-results .va-row {
+  justify-content: space-between;
+}
+.va-shell .log-results button > span:first-child {
+  display: grid;
+  gap: 3px;
+}
+.va-shell .log-results .va-row :is(strong, small) {
+  white-space: normal;
+  text-align: left;
+}
+.va-shell .workspace :is(.audience-command, .run-stat-grid, .asset-stat-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)) !important;
+  gap: 12px;
+  margin: 0 0 18px;
+}
+.va-shell .workspace :is(.audience-command, .run-stat-grid, .asset-stat-grid) > article {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  grid-column: auto !important;
+  border: var(--rule);
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  min-height: 0;
+}
+.va-shell .workspace :is(.audience-command, .run-stat-grid, .asset-stat-grid) article :is(span, p) {
+  font: 400 13px/1.45 var(--font-sans);
+  color: var(--muted);
+  letter-spacing: normal;
+  text-transform: none;
+  margin: 0;
+}
+.va-shell .workspace :is(.audience-command, .run-stat-grid, .asset-stat-grid) article strong {
+  font: 600 18px/1.35 var(--font-sans);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.va-shell .workspace :is(.run-command, .asset-command) {
+  display: grid;
+  grid-template-columns: 1fr !important;
+  gap: 16px;
+}
+.va-shell .workspace :is(.run-command, .asset-command) > * {
+  grid-column: auto !important;
+}
+.va-shell .workspace :is(.run-hero, .asset-hero) {
+  background: var(--surface);
+  color: var(--ink);
+  border: var(--rule);
+  border-radius: 12px;
+  padding: var(--space);
+  min-height: 0;
+}
+.va-shell .workspace :is(.run-hero, .asset-hero) :is(span, p) {
+  color: var(--muted);
+}
+.va-shell .workspace .scouting-stepper button {
+  white-space: normal;
+  text-align: left;
+  font-size: 13px;
+  padding: 6px;
+}
+.va-shell .workspace .scouting-stepper button b {
+  font-weight: 650;
+}
+@container workspace (max-width:570px) {
+  .va-shell .log-results .va-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .va-shell .log-results .va-tag {
+    margin: 0;
+  }
+  .va-shell .workspace :is(.run-stat-grid, .asset-stat-grid) {
+    grid-template-columns: 1fr 1fr !important;
+  }
+}
+
+/* Keep legacy surfaces on the same palette as the navigation and forms. */
+.va-shell
+  .workspace
+  :is(
+    .notice,
+    .empty-state,
+    .generation-engine-summary,
+    .camera-archive-summary,
+    .analysis-panel,
+    .workflow-card,
+    .scouting-form fieldset,
+    .score-grid > span,
+    .editor-drawer
+  ) {
+  background: var(--surface-muted);
+  color: var(--ink);
+  border-color: var(--line);
+  border-radius: 8px;
+}
+.va-shell .workspace .notice {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  font-size: 14px;
+}
+.va-shell .workspace .notice.error {
+  color: var(--red);
+  background: var(--red-soft);
+}
+.va-shell
+  .workspace
+  :is(
+    .empty-state strong,
+    .generation-engine-summary strong,
+    .camera-archive-summary strong,
+    .analysis-panel strong,
+    .profile-facts dd,
+    .timeline strong,
+    .va-row strong,
+    .status-choice strong,
+    .form-stack label,
+    .checkbox-row,
+    .editor-drawer summary,
+    .raw-details summary,
+    .life-page dd
+  ) {
+  color: var(--ink);
+  font: 550 14px/1.45 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.va-shell
+  .workspace
+  :is(
+    .generation-engine-summary small,
+    .camera-archive-summary small,
+    .status-choice small,
+    .technical-audit-grid section > span,
+    .strategy-lane-heading span,
+    .strategy-summary-grid article > span,
+    .talent-stage-pill
+  ) {
+  font: 500 12px/1.45 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--muted);
+}
+.va-shell .workspace .ops-panels :is(.checkbox-row, .checkbox-row input) {
+  color: var(--ink);
+}
+.va-shell .workspace .ops-panels button:not(.primary-action):not(:disabled) {
+  color: var(--ink);
+}
+.va-shell .workspace :is(.ops-panels, .generation-engine-panel) summary > span {
+  font-weight: 550;
+  color: var(--ink);
+  font-size: 14px;
+}
+.va-shell
+  .workspace
+  :is(.generation-engine-grid, .asset-generation-panel, .dossier-step-grid, .strategy-summary-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)) !important;
+  gap: 12px;
+}
+.va-shell .workspace .asset-generation-panel {
+  grid-template-columns: var(--cols) !important;
+}
+.va-shell .workspace .asset-generation-panel > * {
+  grid-column: auto !important;
+}
+.va-shell .workspace .generation-engine-grid button {
+  display: grid;
+  text-align: left;
+  justify-content: stretch;
+  align-content: start;
+  background: var(--surface);
+  border: var(--rule);
+  gap: 4px;
+  padding: 12px;
+}
+.va-shell .workspace .generation-engine-grid button:is(.selected, :hover) {
+  background: var(--selected);
+  border-color: var(--ink);
+}
+.va-shell .workspace .generation-engine-grid button :is(span, strong, small) {
+  color: var(--ink);
+  font: 500 14px/1.45 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.va-shell .workspace .generation-engine-grid button small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.va-shell .workspace .asset-review-command {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.va-shell .workspace .asset-review-command button {
+  grid-column: 1;
+  width: 100%;
+}
+.va-shell .workspace .asset-grid-panel {
+  scroll-margin-top: 86px;
+}
+.va-shell .workspace .asset-grid .asset-card {
+  align-content: start;
+  color: var(--ink);
+}
+.va-shell .workspace .asset-card span {
+  background: transparent;
+  color: inherit;
+  padding: 0 2px 4px;
+}
+.va-shell .workspace .asset-card span :is(small, strong) {
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.va-shell .workspace .asset-card span small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.va-shell .workspace .asset-detail-panel .show-grid {
+  display: none;
+}
+.shot-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 16px;
+}
+.va-shell .workspace .analysis-panel ul:empty {
+  display: none;
+}
+.va-shell .workspace .asset-filter-heading h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.va-shell .workspace .asset-filter-heading span {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.va-shell .workspace .character-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr) !important;
+  gap: var(--space);
+  align-items: start;
+}
+.va-shell .workspace .character-layout > * {
+  grid-column: auto !important;
+}
+.va-shell .workspace .character-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr));
+}
+.va-shell .workspace .character-grid .character-card {
+  border: var(--rule);
+  background: var(--surface);
+  gap: 14px;
+}
+.va-shell .workspace .character-grid .character-card::before {
+  display: none;
+}
+.va-shell .workspace .character-grid .character-card:is(.is-selected, :hover) {
+  background: var(--surface-muted);
+  border-color: var(--line-strong);
+}
+.va-shell .workspace .character-grid .character-card.is-selected {
+  border-color: var(--ink);
+}
+.va-shell .workspace .character-grid .character-card strong {
+  font: 600 16px/1.35 var(--font-sans);
+}
+.va-shell .workspace .character-card .talent-stage-pill {
+  display: block;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.va-shell .workspace .character-card .thumb {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.va-shell .workspace .character-card .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.va-shell .workspace .scouting-form fieldset {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.va-shell .workspace .scouting-form legend {
+  color: var(--ink);
+  font: 600 16px/1.4 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.va-shell .workspace .new-face-intake:only-child {
+  width: min(820px, 100%);
+}
+.scouting-counts {
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.va-shell .workspace .scouting-stepper button {
+  padding-inline: 10px;
+}
+.va-shell .workspace .life-onboarding {
+  padding: var(--space);
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.va-shell .workspace .life-onboarding > :is(h2, p) {
+  margin: 0;
+}
+.va-shell .workspace .life-onboarding > span {
+  display: none;
+}
+.va-shell .workspace .log-filters .log-count {
+  flex: 1 1 160px;
+  align-self: center;
+}
+.va-shell .workspace .log-index > :is(.log-matrix, .log-status, .log-filters) {
+  background: transparent;
+}
+.va-shell .workspace .log-index .va-tag {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.va-shell .workspace .log-index .va-row {
+  justify-content: space-between;
+}
+.va-shell .workspace .ops-sections button,
+.va-shell .workspace .log-status button,
+.va-shell .workspace .scouting-stepper button {
+  transition: none;
+}
+.va-shell .workspace .va-toolbar button {
+  padding-inline: 14px;
+}
+.va-shell .workspace .va-row:focus-visible,
+.va-shell .va-dialog button:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 940px) {
+  .va-shell .workspace .asset-workbench:not(.inspecting) .asset-detail-panel,
+  .va-shell .workspace .asset-workbench.inspecting .asset-grid-panel {
+    display: none;
+  }
+  .va-shell .workspace .asset-workbench.inspecting .show-grid {
+    display: inline-flex;
+  }
+  .va-shell .workspace .asset-workbench.inspecting .asset-detail-panel {
+    grid-column: 1/-1;
+  }
+  .va-shell .workspace .asset-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(125px, 100%), 1fr));
+  }
+  html {
+    scroll-padding-top: 76px;
+  }
+}
+@media (max-width: 800px) {
+  .va-shell .workspace .character-layout {
+    grid-template-columns: 1fr !important;
+  }
+  .va-shell .workspace .casting-panel:has(.casting-selected) > :is(.section-heading, .casting-selected) {
+    display: none;
+  }
+  .va-shell .workspace .character-grid .character-card.is-selected {
+    border-color: var(--line);
+    box-shadow: none;
+  }
+}
+@media (max-width: 600px) {
+  .va-shell .workspace .ops-heading span {
+    flex-basis: auto;
+  }
+  .va-shell .workspace .va-toolbar button {
+    padding-inline: 10px;
+  }
+  .va-shell .workspace .asset-detail-panel {
+    padding: 12px;
+  }
+  .va-shell .workspace .asset-filter-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .va-shell .workspace .asset-card span small {
+    font-size: 12px;
+  }
+  .va-shell .workspace .asset-grid {
+    gap: 8px;
+  }
+  .va-shell .workspace .shot-pages button {
+    padding: 8px;
+  }
+  .va-shell .workspace .log-status button {
+    padding-inline: 9px;
+  }
+}
+
+.va-shell .workspace .page-heading {
+  flex-direction: row;
+  align-items: center;
+  margin: 0 0 22px;
+}
+.va-shell .workspace .page-heading h1 {
+  margin: 0;
+}
+.va-shell .workspace .page-heading > div {
+  display: grid;
+  justify-items: start;
+}
+.va-shell .workspace .page-heading > div > button {
+  margin: 0 0 6px;
+}
+.va-shell .workspace .page-heading button:not(.text-button) {
+  padding-inline: 14px;
+}
+.va-shell .workspace .page-heading p {
+  margin: 6px 0 0;
+}
+.va-shell .workspace .ops-failure {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  border: none;
+  border-top: var(--rule);
+  border-radius: 0;
+  padding: 12px 0;
+}
+.va-shell
+  .workspace
+  :is(
+    .settings-preview dd,
+    .compact-list strong,
+    .run-row strong,
+    .identity-bible-shell summary strong,
+    .life-page dt,
+    .life-page .eyebrow,
+    .analysis-panel li,
+    .asset-detail .score-row > span:not(.status-pill),
+    .raw-details > summary,
+    .asset-route-drawer > summary,
+    .intake-review strong,
+    .dossier-step-card strong,
+    .dossier-hero strong
+  ) {
+  color: var(--ink);
+}
+.va-shell .workspace :is(.asset-detail .score-row, .analysis-panel li, .compact-list strong) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.va-shell
+  .workspace
+  :is(.life-now-card > span, .life-mode-badge, .life-page .eyebrow, .life-now-card small, .life-continuity-list dt) {
+  color: var(--muted);
+  text-transform: none;
+  font: 500 13px/1.4 var(--font-sans);
+  letter-spacing: normal;
+}
+.va-shell .workspace .life-now-card > strong {
+  font: 600 18px/1.35 var(--font-sans);
+}
+.va-shell .workspace .life-now-card {
+  gap: 10px;
+  align-content: start;
+}
+.va-shell .workspace .life-now-card p {
+  font: 400 14px/1.5 var(--font-sans);
+  color: var(--muted);
+}
+.va-shell .workspace .life-now-card--primary {
+  background: var(--surface);
+  color: var(--ink);
+  border: var(--rule);
+}
+.va-shell .workspace .life-now-card--primary > strong {
+  color: var(--ink);
+}
+.va-shell .workspace .va-library-tabs button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+  text-decoration: none;
+}
+.va-shell .workspace .va-library-tabs button {
+  padding-inline: 10px;
+}
+.va-shell .workspace .va-item-row > a {
+  flex: none;
+}
+.va-shell .workspace .va-item-row p {
+  margin-block: 4px;
+}
+.va-shell .workspace .career-notes {
+  padding: 16px 18px;
+}
+.va-shell .workspace .career-notes p {
+  margin-top: 12px;
+}
+.va-shell .workspace .portfolio-approval-zone > article:only-child {
+  grid-column: 1/-1;
+}
+.va-shell .workspace .talent-profile-command > article {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 18px;
+}
+.va-shell .workspace .talent-profile-command :is(.section-heading, p, h2) {
+  margin: 0;
+}
+.va-shell .workspace .talent-profile-command h2 {
+  font: 600 18px/1.35 var(--font-sans);
+  color: var(--ink);
+}
+.va-shell .workspace .talent-profile-command p {
+  font: 400 14px/1.5 var(--font-sans);
+  color: var(--muted);
+}
+.va-shell .workspace .dossier-workbench {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.va-shell .workspace .dossier-workbench > * {
+  margin: 0;
+}
+.va-shell .workspace .model-dossier-panel {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding: 16px;
+}
+.va-shell .workspace .model-dossier-panel > * {
+  margin: 0;
+}
+.va-shell .workspace .dossier-portrait {
+  aspect-ratio: 4/5;
+  width: 100%;
+  height: auto;
+  background: var(--surface-muted);
+}
+.va-shell .workspace .dossier-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.va-shell .workspace .dossier-facts {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.va-shell .workspace .dossier-facts > div {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.va-shell .workspace .asset-filter-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.va-shell .workspace .asset-filter-heading span {
+  margin-left: auto;
+  order: 0;
+  flex: 0 0 auto;
+  width: auto;
+}
+.va-shell .workspace .va-row strong {
+  text-wrap: pretty;
+}
+.va-shell .workspace .va-review .va-row strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.va-shell .workspace .va-review > .va-tabs {
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  overflow: visible;
+}
+.va-shell .workspace .va-review > .va-tabs button {
+  padding: 10px 0;
+}
+.va-shell .workspace .va-review > .va-tabs button:focus-visible {
+  outline-offset: 0;
+}
+.va-shell .workspace .va-review .va-split article h2 {
+  text-wrap: balance;
+}
+.va-shell .workspace .va-header h1 {
+  text-wrap: balance;
+}
+.va-shell .workspace .va-list button[aria-current] {
+  background: var(--selected);
+}
+.va-shell .workspace .casting-panel {
+  order: initial;
+}
+
+@media (max-width: 800px) {
+  .va-shell .workspace .character-dossier-shell {
+    grid-template-columns: 1fr !important;
+  }
+  .va-shell .workspace .dossier-portrait {
+    max-height: 320px;
+    aspect-ratio: 4/5;
+    margin-inline: auto;
+    width: min(100%, 256px);
+    max-width: 100%;
+  }
+  .va-shell .workspace .dossier-portrait img {
+    object-fit: contain;
+  }
+  .va-shell .workspace .dossier-facts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .va-shell .workspace .casting-panel {
+    order: 2;
+  }
+  .va-shell .workspace .scouting-stepper {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
+  }
+  .va-shell .workspace .scouting-stepper button {
+    justify-content: start;
+    padding-inline: 6px;
+  }
+  .va-shell .workspace .va-item-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .va-shell .workspace .va-item-row > div {
+    flex: 1 1 126px;
+  }
+  .va-shell .workspace .va-item-row img.va-prop-image {
+    width: 58px;
+    height: 64px;
+  }
+  .va-shell .workspace .va-library-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .va-shell .workspace .va-library-tabs button {
+    font-size: 13px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 520px) {
+  .va-shell .workspace .va-review:not(.is-detail) > .va-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    border: 0;
+  }
+  .va-shell .workspace .va-review > .va-tabs button {
+    border: 0;
+    border-radius: 8px !important;
+    gap: 4px;
+  }
+  .va-shell .workspace .va-review > .va-tabs button[aria-pressed="true"] {
+    background: var(--selected);
+  }
+  .va-shell .workspace .va-review > .va-tabs span {
+    padding-inline: 4px;
+  }
+  .va-shell .workspace .asset-filter-heading span {
+    display: none;
+  }
+}
+
+.va-shell .workspace .talent-profile-command {
+  display: block;
+}
+.va-shell .workspace .talent-career-snapshot > div {
+  display: grid;
+  gap: 10px;
+}
+.va-shell .workspace .casting-mark > span {
+  color: var(--ink);
+}
+.va-shell .workspace .director-section-list .director-section-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 4px;
+  justify-items: start;
+  align-content: center;
+  border: 0;
+  border-top: var(--rule);
+  background: transparent;
+  padding: 12px;
+  text-align: left;
+  width: 100%;
+}
+.va-shell .workspace .director-section-list .director-section-row:is(.is-selected, :hover) {
+  background: var(--selected);
+  box-shadow: none;
+}
+.va-shell
+  .workspace
+  :is(
+    .director-section-row strong,
+    .new-face-fields dd,
+    .director-decision-panel > strong,
+    .production-log-link summary strong,
+    .dossier-step-card strong,
+    .scouting-side .dossier-hero h2
+  ) {
+  color: var(--ink);
+  font: 550 14px/1.45 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  max-width: none;
+}
+.va-shell
+  .workspace
+  :is(
+    .scouting-side .director-section-row small,
+    .new-face-fields dt,
+    .director-decision-panel > span,
+    .dossier-step-card > span
+  ) {
+  color: var(--muted);
+  font: 500 13px/1.45 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  max-width: none;
+}
+.va-shell .workspace .scouting-side :is(.new-face-fields > div, .director-decision-panel, .production-log-link) {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  background: var(--surface);
+  border: 0;
+  border-top: var(--rule);
+  padding: 12px 0;
+}
+.va-shell .workspace .new-face-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+.va-shell .workspace .new-face-fields dd {
+  margin: 0;
+  font-weight: 400;
+}
+.va-shell .workspace .scouting-side .review-command-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.va-shell .workspace .dossier-step-grid .dossier-step-card {
+  background: var(--surface-muted);
+  border: var(--rule);
+}
+.va-shell .workspace .dossier-step-review {
+  margin-top: var(--space);
+}
+.va-shell .workspace .asset-detail .score-row > span {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.va-shell .workspace .asset-detail .score-row > span:not(.status-pill) {
+  background: transparent;
+  color: var(--muted);
+}
+.va-shell .workspace .generation-engine-panel .generation-engine-drawer > summary {
+  background: var(--surface);
+  color: var(--ink);
+}
+.va-shell .workspace .booking-search {
+  margin-bottom: 14px;
+}
+.va-shell .workspace :is(.va-columns, .va-split) {
+  align-items: start;
+}
+.va-shell .workspace .va-booking-group .va-row > div {
+  flex: 1;
+}
+.va-shell .workspace .va-booking-group .va-row > svg {
+  flex: none;
+}
+.va-shell .workspace .va-booking-group .va-row img {
+  flex: none;
+}
+.va-shell .workspace .va-booking-group .va-row small {
+  text-wrap: pretty;
+}
+.va-shell .workspace .va-side .va-row strong {
+  overflow-wrap: break-word;
+}
+.va-shell .workspace button[aria-pressed], .va-shell .va-library-tabs button, .va-shell .skip-link {
+  transition: none;
+}
+.va-shell .skip-link:not(:focus-visible) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}

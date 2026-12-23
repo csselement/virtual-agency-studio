@@ -581,6 +581,16 @@ describe("web app config", () => {
             updated_at: timestamp
           },
           {
+            id: "run_queued",
+            character_id: "char_ops",
+            type: "daily_activity",
+            status: "queued",
+            title: "Daily booking work",
+            error: null,
+            created_at: timestamp,
+            updated_at: timestamp
+          },
+          {
             id: "run_review",
             character_id: "char_ops",
             type: "image_generation",
@@ -722,14 +732,14 @@ describe("web app config", () => {
       ["audit", "Technical Audit"]
     ]);
     expect(model.productionLogSummary).toMatchObject({
-      total: 3,
-      active: 1,
+      total: 4,
+      active: 2,
       review: 1,
       failed: 1
     });
     expect(model.productionLogSummary.latestFailure?.id).toBe("run_failed");
     expect(model.providerReadiness.find((provider) => provider.label === "ComfyUI Cloud")?.status).toBe("Ready");
-    expect(model.technicalAudit.productionLogIds).toEqual(["run_active", "run_review", "run_failed"]);
+    expect(model.technicalAudit.productionLogIds).toEqual(["run_active", "run_queued", "run_review", "run_failed"]);
     expect(model.technicalAudit.workflowIds).toEqual(["workflow_portrait"]);
     expect(model.technicalAudit.promptRecipeIds).toEqual(["prompt_recipe_ops"]);
     expect(model.technicalAudit.assetIds).toEqual(["asset_ops"]);

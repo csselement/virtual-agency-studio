@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { briefPath, groupBookings, decisions, resolveBooking, livePosts, type Board } from "./board";
+import { briefPath, briefTitle, groupBookings, decisions, resolveBooking, livePosts, type Board } from "./board";
 import type { AppData } from "./App";
 const board = {
   people: [
@@ -14,6 +14,12 @@ const board = {
   events: [],
 } as unknown as Board;
 describe("Agency workspace", () => {
+  it("distinguishes named takes while keeping Life scene titles readable", () => {
+    const brief = { ...board.briefs[0], visual_direction: "Same table and window" };
+    expect(briefTitle({ ...brief, goal: "Breakfast · third take" })).toBe("Breakfast · third take");
+    expect(briefTitle({ ...brief, goal: "Document breakfast as one coherent lived experience." })).toBe("Breakfast");
+    expect(briefTitle({ ...brief, goal: "" })).toBe("Same table and window");
+  });
   it("groups repeated Life bookings by scene and talent while retaining all versions", () => {
     const briefs = [
       { id: "latest", character_id: "a" },
