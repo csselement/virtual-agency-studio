@@ -1,3 +1,4 @@
+import {eligibleForPost} from "../assets/approval";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { ApiConfig } from "../config";
@@ -48,8 +49,7 @@ function requireCurrentShot(db: AppDatabase, draft: DraftSummary) {
   if (!asset || asset.character_id !== draft.character_id || asset.status !== "approved_post_asset") {
     throw new Error("This shot is no longer approved for a post. Review the shot or choose a new one.");
   }
-  if (getSetting(db, "identityEnforcementMode") === "enforced" &&
-      (asset.identity_gate_status !== "passed" || (asset.generation_manifest as {bodyReviewOnly?:boolean} | null)?.bodyReviewOnly === true)) {
+  if (!eligibleForPost(db,asset)) {
     throw new Error("The current shot has not passed identity verification.");
   }
 }
@@ -68,7 +68,7 @@ export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runSer
     throw new Error(`Approve this shot for a post first. Current status: ${asset.status}`);
   }
   if (!asset.character_id) throw new Error("Asset is missing character lineage.");
-  if ((getSetting(db, "identityEnforcementMode") ?? "shadow") === "enforced" && asset.identity_gate_status !== "passed") {
+  if (!eligibleForPost(db,asset)) {
     throw new Error("Asset must pass the active Identity Pack gate before draft packaging.");
   }
   const recipe = asset.prompt_recipe_id ? getPromptRecipe(db, asset.prompt_recipe_id) : undefined;

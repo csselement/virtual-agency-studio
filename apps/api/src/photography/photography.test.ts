@@ -28,7 +28,7 @@ describe("VAS Photography Profiles", () => {
     const app = buildApp(config(dir));
     const response = await app.inject({ method: "GET", url: "/api/photography-profiles" });
     expect(response.statusCode).toBe(200);
-    expect(response.json().profiles).toHaveLength(1);
+    expect(response.json().profiles).toHaveLength(4);
     expect(response.json().profiles[0]).toMatchObject({
       id: "photography_profile_vas_canon_5d_editorial_v1",
       version: 1,

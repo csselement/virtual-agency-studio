@@ -31,13 +31,17 @@ export function Booking({ data, navigate }: View) {
     [error, setError] = useState("");
   const [ideas, setIdeas] = useState<ActivityCandidate[]>([]);
   const [engine, setEngine] = useState("");
-  const [profiles, setProfiles] = useState<{ id: string; name: string; status: string; isDefault: boolean }[]>([]);
+  const [profiles, setProfiles] = useState<
+    { id: string; name: string; description: string; status: string; isDefault: boolean }[]
+  >([]);
   const current = board ? resolveBooking(board, route) : null;
   const { person, brief, recipe } = current ?? {};
   const [scene, setScene] = useState(brief?.visual_direction ?? "");
   const [goal, setGoal] = useState(brief?.goal ?? "");
   const [platform, setPlatform] = useState(brief?.platform_targets ?? "Instagram");
-  const [profile, setProfile] = useState(recipe?.photography_profile_id ?? brief?.photography_profile_id ?? "");
+  const [profile, setProfile] = useState(
+    recipe?.photography_profile_id ?? brief?.photography_profile_id ?? "",
+  );
   const [pillar, setPillar] = useState(brief?.content_pillar ?? "Editorial");
   const [candidate, setCandidate] = useState(brief?.activity_candidate_id ?? "");
   const [angle, setAngle] = useState(brief?.caption_angle ?? "");
@@ -88,7 +92,9 @@ export function Booking({ data, navigate }: View) {
           )}
         </header>
         {(route.characterId || route.briefId || route.recipeId) && (
-          <p role="alert">This booking no longer matches the selected talent. Choose a profile to continue.</p>
+          <p role="alert">
+            This booking no longer matches the selected talent. Choose a profile to continue.
+          </p>
         )}
         <div className="va-columns">
           <div>
@@ -105,7 +111,9 @@ export function Booking({ data, navigate }: View) {
                 : groupBookings(board).map(([b, ...older]) => (
                     <div key={b.id} className="va-booking-group">
                       <button className="va-row" onClick={() => navigate(briefPath(board, b))}>
-                        {portrait(data, b.character_id) && <img src={portrait(data, b.character_id)!} alt="" />}
+                        {portrait(data, b.character_id) && (
+                          <img src={portrait(data, b.character_id)!} alt="" />
+                        )}
                         <div>
                           <strong>{short(briefTitle(b), 72)}</strong>
                           <small>
@@ -224,6 +232,12 @@ export function Booking({ data, navigate }: View) {
     navigate("/review?item=portfolio:" + result.asset.id);
   }
   const face = portrait(data, id);
+  const preview = !person.calibrated && !board.simulation;
+  const unavailable =
+    preview &&
+    (board.enforceIdentity ||
+      !person.referenceImages.some((r) => r.role === "legacy_origin" && r.status === "approved"));
+  const selected = profiles.find((p) => (profile ? p.id === profile : p.isDefault));
   const images = board.assets.filter((a) => a.character_id === id && a.prompt_recipe_id === setup?.id);
   return (
     <section className="va-page">
@@ -245,6 +259,17 @@ export function Booking({ data, navigate }: View) {
               Change talent
             </button>
           </div>
+          <small>
+            {unavailable
+              ? board.enforceIdentity
+                ? "Active identity pack required"
+                : "Approve a portrait first"
+              : preview
+                ? "Preview only · Identity uncalibrated"
+                : board.simulation
+                  ? "Simulation"
+                  : "Identity calibrated"}
+          </small>
           <fieldset disabled={life || busy} className="va-fields" onChange={invalidate}>
             <label>
               Scene
@@ -288,6 +313,10 @@ export function Booking({ data, navigate }: View) {
                 </select>
               </label>
             </div>
+            <small>
+              {!life && (platform.toLowerCase() === "instagram" ? "4:5 portrait · " : "9:16 vertical · ")}
+              {selected?.description}
+            </small>
             <details>
               <summary>Creative direction</summary>
               <label>
@@ -300,10 +329,12 @@ export function Booking({ data, navigate }: View) {
               </label>
             </details>
           </fieldset>
-          {life && <button onClick={() => navigate("/characters/" + id + "/life")}>View scene in Life</button>}
+          {life && (
+            <button onClick={() => navigate("/characters/" + id + "/life")}>View scene in Life</button>
+          )}
           {setup && (
             <details>
-              <summary>Production setup</summary>
+              <summary>Creative context</summary>
               <p>{setup.final_prompt}</p>
             </details>
           )}
@@ -312,10 +343,12 @@ export function Booking({ data, navigate }: View) {
           <div className="va-actions">
             <button
               className="va-primary"
-              disabled={busy || started || !scene.trim() || !goal.trim() || (!!setup && !engine)}
+              disabled={
+                unavailable || busy || started || !scene.trim() || !goal.trim() || (!!setup && !engine)
+              }
               onClick={() => run(setup ? generate : prepare)}
             >
-              {busy ? "Working…" : setup ? "Generate shot" : "Prepare shoot"}
+              {busy ? "Working…" : setup ? (preview ? "Generate preview" : "Generate shot") : "Prepare shoot"}
             </button>
             {setup && (
               <small>
@@ -343,7 +376,8 @@ export function Booking({ data, navigate }: View) {
           <h2>{life ? "Story" : "Ideas"}</h2>
           {life ? (
             <button className="va-row" onClick={() => navigate("/characters/" + id + "/life")}>
-              {board.stories.find((s) => s.character_id === id && s.status === "active")?.title ?? "Life timeline"}{" "}
+              {board.stories.find((s) => s.character_id === id && s.status === "active")?.title ??
+                "Life timeline"}{" "}
               <ArrowRight />
             </button>
           ) : (

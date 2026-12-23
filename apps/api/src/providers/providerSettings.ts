@@ -1,5 +1,5 @@
 import {
-  ComfyUICloudImageGenerationProvider,
+  ComfyUICloudImageGenerationProvider, ComfyVisionProvider,
   HermesCreativeTextProvider,
   HermesImageAnalysisProvider,
   HermesImageGenerationProvider,
@@ -181,7 +181,10 @@ export function getComfyImageGenerationProvider(
   });
 }
 
-export function getImageAnalysisProvider(settings: ProviderSettings, db: AppDatabase, config: ApiConfig) {
+export function getImageAnalysisProvider(settings: ProviderSettings, db: AppDatabase, config: ApiConfig, source?: string | null) {
+  if (source === "comfyui-cloud-image-generation" && !settings.mockProviders && settings.defaultAnalysisProvider !== "mock" && settings.comfyuiCloudBaseUrl.replace(/\/$/,"") === "https://cloud.comfy.org") {
+    return new ComfyVisionProvider({baseUrl:settings.comfyuiCloudBaseUrl,apiKey:getSetting(db,"comfyuiCloudApiKey") ?? config.comfyuiCloudApiKey});
+  }
   if (settings.mockProviders || settings.defaultAnalysisProvider === "mock") {
     return new MockImageAnalysisProvider();
   }

@@ -149,7 +149,7 @@ export function reviewIdentityReference(
     const asset = getAsset(db, input.assetId);
     if (!asset?.file_path || asset.character_id !== pack.character_id) throw new Error("Pack candidate asset not found");
     if (input.status === "approved" && input.role !== "face_primary") {
-      const analysis = db.prepare("select face_similarity, face_count from asset_analyses where asset_id = ? order by created_at desc limit 1").get(asset.id) as { face_similarity: number | null; face_count: number | null } | undefined;
+      const analysis = db.prepare("select face_similarity, face_count from asset_analysis where asset_id = ? order by created_at desc limit 1").get(asset.id) as { face_similarity: number | null; face_count: number | null } | undefined;
       if (!analysis || analysis.face_count !== 1 || analysis.face_similarity === null || !Number.isFinite(analysis.face_similarity)) {
         throw new Error("Candidate must have one usable face and a valid objective similarity result before approval");
       }

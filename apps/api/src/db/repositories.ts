@@ -167,9 +167,9 @@ export interface AssetAnalysisSummary {
   score: number | null;
   summary: string | null;
   identity_match: string | null;
-  identity_score: number;
-  quality_score: number;
-  story_fit_score: number;
+  identity_score: number | null;
+  quality_score: number | null;
+  story_fit_score: number | null;
   platform_fit: string[];
   quality_issues: string[];
   identity_notes: string | null;
@@ -525,26 +525,32 @@ function parseAsset(row: DbRow): AssetSummary {
 }
 
 function parseAssetAnalysis(row: DbRow): AssetAnalysisSummary {
+  // Legacy NOT NULL columns reserve -1 for missing measurements. Never display inferred scores.
+  const raw = JSON.parse(String(row.raw_json ?? "{}"));
+  const unavailable = raw?.version !== 2 && row.provider === "hermes-image-analysis" &&
+    (!Number.isFinite(raw?.visualQa?.metadata?.qualityScore ?? raw?.visualQa?.metadata?.quality_score) ||
+     !Number.isFinite(raw?.visualQa?.metadata?.storyFitScore ?? raw?.visualQa?.metadata?.story_fit_score));
+  const score = (value:unknown) => unavailable || typeof value!=="number" || value<0 ? null : value;
   return {
     id: String(row.id),
     asset_id: String(row.asset_id),
     provider: String(row.provider),
-    score: row.score === null || row.score === undefined ? null : Number(row.score),
-    summary: row.summary ? String(row.summary) : null,
-    identity_match: row.identity_match ? String(row.identity_match) : null,
-    identity_score: Number(row.identity_score ?? 0),
-    quality_score: Number(row.quality_score ?? 0),
-    story_fit_score: Number(row.story_fit_score ?? 0),
+    score: unavailable ? null : row.score === null || row.score === undefined ? null : Number(row.score),
+    summary: unavailable ? "Earlier review unavailable. Recheck this shot." : row.summary ? String(row.summary) : null,
+    identity_match: unavailable ? null : row.identity_match ? String(row.identity_match) : null,
+    identity_score: score(row.identity_score),
+    quality_score: score(row.quality_score),
+    story_fit_score: score(row.story_fit_score),
     platform_fit: parseJsonArray(row.platform_fit),
-    quality_issues: parseJsonArray(row.quality_issues),
-    identity_notes: row.identity_notes ? String(row.identity_notes) : null,
+    quality_issues: unavailable ? [] : parseJsonArray(row.quality_issues),
+    identity_notes: unavailable ? null : row.identity_notes ? String(row.identity_notes) : null,
     suggested_prompt_fixes: parseJsonArray(row.suggested_prompt_fixes),
     alt_text: row.alt_text ? String(row.alt_text) : null,
-    recommended_action: row.recommended_action ? String(row.recommended_action) : null,
+    recommended_action: unavailable ? "retry_check" : row.recommended_action ? String(row.recommended_action) : null,
     face_similarity: row.face_similarity === null || row.face_similarity === undefined ? null : Number(row.face_similarity),
     face_count: row.face_count === null || row.face_count === undefined ? null : Number(row.face_count),
-    identity_gate_status: String(row.identity_gate_status ?? "not_evaluated"),
-    raw: JSON.parse(String(row.raw_json ?? "{}")),
+    identity_gate_status: unavailable ? "review_unavailable" : String(row.identity_gate_status ?? "not_evaluated"),
+    raw,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at)
   };
@@ -1416,9 +1422,9 @@ export function insertAssetAnalysis(
     voiceExemplarIds?: string[];
     voiceGateStatus?: string;
     identityMatch: string;
-    identityScore: number;
-    qualityScore: number;
-    storyFitScore: number;
+    identityScore: number | null;
+    qualityScore: number | null;
+    storyFitScore: number | null;
     platformFit: string[];
     qualityIssues: string[];
     identityNotes?: string | null;
@@ -1446,9 +1452,9 @@ export function insertAssetAnalysis(
     input.score ?? null,
     input.summary ?? null,
     input.identityMatch,
-    input.identityScore,
-    input.qualityScore,
-    input.storyFitScore,
+    input.identityScore ?? -1,
+    input.qualityScore ?? -1,
+    input.storyFitScore ?? -1,
     JSON.stringify(input.platformFit),
     JSON.stringify(input.qualityIssues),
     input.identityNotes ?? null,

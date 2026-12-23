@@ -1,0 +1,98 @@
+import type { ComfyWorkflowSummary } from "../db/repositories";
+
+const frames = {
+  "4:5": [896, 1120],
+  "9:16": [864, 1536],
+  "1:1": [1024, 1024],
+  "3:2": [1152, 768],
+  "2:3": [768, 1152],
+  "16:9": [1280, 720],
+} as const;
+
+export function frameFor(recipe: unknown) {
+  const ratio = (recipe as { generationSettings?: { aspectRatio?: string } })?.generationSettings
+    ?.aspectRatio;
+  const aspectRatio = ratio && Object.hasOwn(frames, ratio) ? (ratio as keyof typeof frames) : "4:5";
+  const [width, height] = frames[aspectRatio];
+  return { aspectRatio, width, height };
+}
+
+// Only upgrade the bundled FLUX.1 graph that tried to use an SDXL adapter.
+// Custom graphs and explicitly selected LoRA workflows keep their mappings.
+export function referencePhoto(
+  source: ComfyWorkflowSummary,
+  frame: ReturnType<typeof frameFor>,
+): ComfyWorkflowSummary {
+  const { width, height } = frame;
+  const node = (class_type: string, inputs: Record<string, unknown>) => ({ class_type, inputs });
+  return {
+    ...source,
+    id: "vas_flux2_klein_reference_v1",
+    name: "FLUX.2 Klein 9B · Reference portrait",
+    version: 1,
+    identity_method: "reference_latent",
+    base_model_family: "flux2",
+    workflow_sha256: null,
+    positive_prompt_node: "5",
+    positive_prompt_input: "text",
+    negative_prompt_node: null,
+    negative_prompt_input: null,
+    seed_node: "11",
+    seed_input: "noise_seed",
+    reference_image_node: "4",
+    reference_image_input: "image",
+    output_node_ids: ["16"],
+    raw_output_node_ids: [],
+    finished_output_node_ids: [],
+    workflow: {
+      1: node("UNETLoader", { unet_name: "flux-2-klein-9b.safetensors", weight_dtype: "default" }),
+      2: node("CLIPLoader", { clip_name: "qwen_3_8b.safetensors", type: "flux2" }),
+      3: node("VAELoader", { vae_name: "flux2-vae.safetensors" }),
+      4: node("LoadImage", { image: "portrait.png" }),
+      5: node("CLIPTextEncode", { clip: ["2", 0], text: "" }),
+      6: node("ImageScaleToTotalPixels", {
+        image: ["4", 0],
+        upscale_method: "area",
+        megapixels: 1,
+        resolution_steps: 16,
+      }),
+      7: node("VAEEncode", { pixels: ["6", 0], vae: ["3", 0] }),
+      8: node("ReferenceLatent", { conditioning: ["5", 0], latent: ["7", 0] }),
+      9: node("EmptyFlux2LatentImage", { width, height, batch_size: 1 }),
+      10: node("BasicGuider", { model: ["1", 0], conditioning: ["8", 0] }),
+      11: node("RandomNoise", { noise_seed: 0 }),
+      12: node("KSamplerSelect", { sampler_name: "euler" }),
+      13: node("Flux2Scheduler", { width, height, steps: 4 }),
+      14: node("SamplerCustomAdvanced", {
+        noise: ["11", 0],
+        guider: ["10", 0],
+        sampler: ["12", 0],
+        sigmas: ["13", 0],
+        latent_image: ["9", 0],
+      }),
+      15: node("VAEDecode", { samples: ["14", 0], vae: ["3", 0] }),
+      16: node("SaveImage", { images: ["15", 0], filename_prefix: "vas_reference" }),
+    },
+  };
+}
+
+export function photoPrompt(recipe: unknown, direction: string, fallback: string, variation = "") {
+  const blocks = (recipe as { blocks?: Record<string, string> })?.blocks;
+  if (!blocks?.scene || typeof blocks.scene !== "string") return fallback;
+  const wardrobe = blocks.appearance?.match(/^Style language:\s*(.+?)(?:\.\s|$)/im)?.[1];
+  const scene = blocks.scene.split(/\n(?:A concise process-aware caption|\d+ image prompt)/i)[0];
+  const dressed =
+    /\b(wear(?:s|ing)?|dressed|wardrobe|outfit|shirt|apron|sweater|coat|jacket|dress|jeans|t-shirt|blouse|suit|sleeves|hoodie|uniform)\b/i.test(
+      scene + " " + variation,
+    );
+  return [
+    "Make a new photograph of this exact person. Keep the face in the reference, including the eye shape and spacing, nose, lips, jaw, hairline, age and skin tone. Keep the haircut. Change the scene and pose.",
+    scene,
+    variation,
+    !dressed && wardrobe && "Clothing: " + wardrobe + ".",
+    direction,
+    "Keep the light uneven where it naturally falls. Preserve ordinary skin, stray hairs and fabric creases. Keep subtle asymmetry around the eyes and mouth. Use the reference face throughout. Full bleed, no lettering.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}

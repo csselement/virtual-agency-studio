@@ -1,7 +1,9 @@
+import sharp from "sharp";
+import { eligibleForPost } from "./approval";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
-import type { AnalyzeImageResult, GenerateImageResult, ImageGenerationProvider } from "@virtual-agency/providers";
+import type { GenerateImageResult, ImageGenerationProvider } from "@virtual-agency/providers";
 import type { ApiConfig } from "../config";
 import type { AppDatabase } from "../db/database";
 import {
@@ -36,6 +38,7 @@ import { RunService } from "../runs/runService";
 import { attachSceneAsset } from "../life/repositories";
 import { createArchivalDerivative } from "../photography/metadata";
 import { getDefaultPhotographyProfile, getPhotographyProfile, type PhotographyProfileRecord } from "../photography/profiles";
+import { frameFor, photoPrompt, referencePhoto } from "../providers/referencePhoto";
 import { saveAssetFile } from "../storage";
 
 const assetStates = new Set([
@@ -69,19 +72,6 @@ function applyPhotographyFinishToWorkflow(workflow: ComfyWorkflowSummary | undef
     if (record.class_type === "ImageCASharpening+") inputs.amount = profile.finish.sharpenAmount;
   }
   return { ...workflow, workflow: nextWorkflow };
-}
-
-function clampScore(value: unknown, fallback: number) {
-  const numberValue = Number(value);
-  if (!Number.isFinite(numberValue)) return fallback;
-  return Math.max(0, Math.min(100, Math.round(numberValue)));
-}
-
-function identityMatchFromScore(score: number): "strong" | "medium" | "weak" | "failed" {
-  if (score >= 80) return "strong";
-  if (score >= 60) return "medium";
-  if (score >= 35) return "weak";
-  return "failed";
 }
 
 function svgForPrompt(prompt: string, provider: string) {
@@ -260,64 +250,6 @@ function providerResultForAudit(result: GenerateImageResult) {
   };
 }
 
-interface NormalizedAnalysisInput {
-  provider: string;
-  score: number;
-  summary: string;
-  identityMatch: string;
-  identityScore: number;
-  qualityScore: number;
-  storyFitScore: number;
-  platformFit: string[];
-  qualityIssues: string[];
-  identityNotes: string;
-  suggestedPromptFixes: string[];
-  altText: string;
-  recommendedAction: string;
-  raw: unknown;
-}
-
-function normalizeAnalysisResult(
-  result: AnalyzeImageResult,
-  objective?: { identityScore: number; faceSimilarity: number | null; faceCount: number | null; gateStatus: string; evaluator?: unknown }
-): NormalizedAnalysisInput & { faceSimilarity: number | null; faceCount: number | null; identityGateStatus: string } {
-  const metadata = result.metadata as Record<string, unknown>;
-  const providerIdentityScore = result.identityMatch <= 1 ? Math.round(result.identityMatch * 100) : Math.round(result.identityMatch);
-  const identityScore = objective && objective.faceSimilarity !== null
-    ? objective.identityScore
-    : clampScore(metadata.identity_score ?? metadata.identityScore, clampScore(providerIdentityScore, 0));
-  const qualityScore = clampScore(metadata.quality_score ?? metadata.qualityScore, result.qualityNotes.length > 1 ? 78 : 86);
-  const storyFitScore = clampScore(metadata.story_fit_score ?? metadata.storyFitScore, 80);
-  const qualityIssues = result.qualityNotes.length ? result.qualityNotes : ["No major quality issues detected."];
-  const identityMatch = typeof metadata.identity_match === "string" ? metadata.identity_match : identityMatchFromScore(identityScore);
-  const recommendedAction =
-    typeof metadata.recommended_action === "string"
-      ? metadata.recommended_action
-      : identityScore >= 80 && qualityScore >= 75
-        ? "approve_for_draft"
-        : "revise_prompt";
-
-  return {
-    provider: result.provider,
-    score: Math.round((identityScore + qualityScore + storyFitScore) / 3),
-    summary: `${identityMatch} identity match, ${qualityScore}/100 quality, ${storyFitScore}/100 story fit.`,
-    identityMatch,
-    identityScore,
-    qualityScore,
-    storyFitScore,
-    platformFit: result.platformFit,
-    qualityIssues,
-    identityNotes: typeof metadata.identity_notes === "string" ? metadata.identity_notes : qualityIssues.join(" "),
-    suggestedPromptFixes: result.suggestedPromptFixes,
-    altText: result.altText,
-    recommendedAction,
-    faceSimilarity: objective?.faceSimilarity ?? null,
-    faceCount: objective?.faceCount ?? null,
-    identityGateStatus: objective?.gateStatus ?? "needs_human_review",
-    raw: { visualQa: result, identityEvaluator: objective?.evaluator ?? null }
-  };
-}
-
 export async function generateImageFromPromptRecipe(
   db: AppDatabase,
   config: ApiConfig,
@@ -413,8 +345,13 @@ export async function generateImageFromPromptRecipe(
   if (route.providers.includes("comfyui-cloud") && photographyProfile?.comfyWorkflowId && (!photographyWorkflow || photographyWorkflow.status !== "active" || photographyWorkflow.validation_error)) {
     throw new Error(`Photography Profile workflow is not active and ready: ${photographyProfile.comfyWorkflowId}`);
   }
+  const configured = workflowOverride ?? photographyWorkflow ?? getActiveComfyWorkflow(db, route.tier);
+  const frame = frameFor(recipe.recipe);
+  const nativeReference = settings.comfyuiCloudBaseUrl.replace(/\/$/,"") === "https://cloud.comfy.org" &&
+    !settings.mockProviders && route.providers[0] === "comfyui-cloud" &&
+    configured?.id === "comfy_workflow_faceid_instantid_sfw" && !routingInput.loraModelId;
   const activeComfyWorkflow = applyPhotographyFinishToWorkflow(
-    workflowOverride ?? photographyWorkflow ?? getActiveComfyWorkflow(db, route.tier),
+    nativeReference && configured ? referencePhoto(configured, frame) : configured,
     photographyProfile
   );
   const workflowIdentityMethod = String((activeComfyWorkflow as unknown as Record<string, unknown> | null)?.identity_method ?? "");
@@ -439,7 +376,12 @@ export async function generateImageFromPromptRecipe(
     ? createHash("sha256").update(JSON.stringify(activeComfyWorkflow.workflow)).digest("hex")
     : null;
   const seed = Number.isInteger(routingInput.seed) ? Number(routingInput.seed) : Math.floor(Math.random() * 1_000_000_000);
+  const capture = photographyProfile?.capture;
+  const direction = [photographyProfile?.positivePrompt, capture?.focusBehavior, capture?.lightingStyle, capture?.colorIntent].filter(Boolean).join(" ");
   const generationManifest = {
+    frame: nativeReference ? frame : null,
+    previewOnly: !identityPack || identityPack.status !== "active",
+    configuredWorkflowId: configured?.id,
     identityPackId: identityPack?.id ?? null,
     identityPackVersion: identityPack?.version ?? null,
     enforcementMode,
@@ -451,7 +393,7 @@ export async function generateImageFromPromptRecipe(
       identityMethod: (activeComfyWorkflow as unknown as Record<string, unknown>).identity_method ?? null,
       baseModelFamily: (activeComfyWorkflow as unknown as Record<string, unknown>).base_model_family ?? null
     } : null,
-    lora: selectedLora ? {
+    lora: hasLoraIdentity && selectedLora ? {
       id: String(selectedLora.id),
       modelName: String(selectedLora.comfy_model_name),
       sha256: String(selectedLora.sha256),
@@ -471,6 +413,7 @@ export async function generateImageFromPromptRecipe(
       recipe: (recipe.recipe as Record<string, unknown>)?.lineage ?? null
     },
     photography: photographyProfile ? {
+      name: photographyProfile.name,
       profileId: photographyProfile.id,
       profileVersion: photographyProfile.version,
       profileSlug: photographyProfile.slug,
@@ -480,13 +423,13 @@ export async function generateImageFromPromptRecipe(
       simulatedCamera: true,
       workflowId: activeComfyWorkflow?.id ?? photographyProfile.comfyWorkflowId
     } : null,
-    bodyReviewOnly: /full[ -]?body|standing|head to toe/i.test(prompt) && !selectedLora
+    bodyReviewOnly: /full[ -]?body|standing|head to toe/i.test(prompt) && !hasLoraIdentity
   };
   const loraIdentityPromptAppend = selectedLora
     ? `IDENTITY LORA: ${String(selectedLora.trigger_token)}. Preserve this trained character identity exactly; vary only the approved scene, expression, pose, and wardrobe.`
     : "";
   const request = {
-    prompt: [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n"),
+    prompt: nativeReference && !recipe.experience_scene_id ? photoPrompt(recipe.recipe, direction, prompt, promptSuffix) : [prompt, requiresComfyIdentityReference ? strictIdentityPromptAppend : "", loraIdentityPromptAppend].filter(Boolean).join("\n\n"),
     negativePrompt: requiresComfyIdentityReference
       ? [negativePrompt, strictIdentityNegativeAppend].filter(Boolean).join(", ")
       : negativePrompt,
@@ -502,6 +445,7 @@ export async function generateImageFromPromptRecipe(
   };
   runService.appendRunEvent(run.id, "routing.classified", `Image generation routed as ${route.tier}.`, {
     tier: route.tier,
+    resolvedWorkflow: activeComfyWorkflow?.name, frame: generationManifest.frame,
     routeReason: route.routeReason,
     providers: route.providers,
     promptRecipeId,
@@ -576,7 +520,7 @@ export async function generateImageFromPromptRecipe(
     const identityCapabilityReady = hasLoraIdentity
       ? provider.capabilities.supportsCharacterLoRA
       : provider.capabilities.supportsIdentityReference;
-    if ((identityPack || enforcementMode === "enforced") && !identityCapabilityReady) {
+    if ((identityPack || requiresComfyIdentityReference || enforcementMode === "enforced") && !identityCapabilityReady) {
       const message = hasLoraIdentity
         ? `${provider.name} cannot apply the selected character LoRA and is blocked for character production.`
         : `${provider.name} cannot receive an identity reference and is blocked for character production.`;
@@ -623,7 +567,7 @@ export async function generateImageFromPromptRecipe(
           kind: isFinished ? "finished_image" : "generated_image",
           status: isFinished ? "candidate" : isPreservedRaw ? "archived" : "raw_generation",
           provider: result.provider,
-          originalPrompt: prompt,
+          originalPrompt: request.prompt,
           negativePrompt,
           mimeType: stored.mimeType,
           sizeBytes: stored.sizeBytes,
@@ -709,90 +653,89 @@ export async function generateImageFromPromptRecipe(
 
 export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runService: RunService, assetId: string) {
   const asset = getAsset(db, assetId);
-  if (!asset) {
-    throw new Error(`Asset not found: ${assetId}`);
-  }
+  if (!asset) throw new Error(`Asset not found: ${assetId}`);
   const settings = getProviderSettings(db, config);
-  const provider = getImageAnalysisProvider(settings, db, config);
-  const activeIdentityPack = asset.character_id ? getActiveIdentityPack(db, asset.character_id) : undefined;
-  const evaluatedPack = asset.identity_pack_id ? getIdentityPack(db, asset.identity_pack_id) : activeIdentityPack;
-  const facePrimary = evaluatedPack?.references?.find((reference) => reference.status === "approved" && reference.role === "face_primary" && reference.is_primary === 1)
-    ?? evaluatedPack?.references?.find((reference) => reference.status === "approved" && reference.role === "legacy_origin");
+  const provider = getImageAnalysisProvider(settings, db, config, asset.provider);
+  if (asset.identity_gate_status === "checking" && Date.now() - Date.parse(asset.updated_at) < 240_000) {
+    throw new Error("A check is already running for this shot.");
+  }
+  const mock = asset.provider === "mock-image-generation" && provider.name === "mock-image-analysis";
+  const pack = asset.identity_pack_id ? getIdentityPack(db, asset.identity_pack_id) : undefined;
+  const manifest = asset.generation_manifest as {referenceImages?: {id:string;sha256?:string}[];frame?: {width:number;height:number}};
+  const source = manifest?.referenceImages?.[0];
+  const references = asset.character_id ? listReferenceImages(db, asset.character_id) : [];
+  const face = source
+    ? references.find(r => r.id === source.id && r.status === "approved" && (!source.sha256 || source.sha256 === r.sha256))
+    : pack?.references?.find(r => r.status === "approved" && r.role === "face_primary" && r.is_primary === 1);
   const run = runService.createRun({ characterId: asset.character_id, type: "image_analysis", title: "Image Analysis" });
   runService.updateRunStatus(run.id, "running");
-  runService.appendRunEvent(run.id, "provider.requested", `Requested image analysis from ${provider.name}.`, { provider: provider.name, assetId });
   const request = {
-    assetId,
-    imagePath: asset.file_path ? join(config.dataDir, asset.file_path) : undefined,
-    prompt: asset.original_prompt ?? undefined,
-    referenceImages: facePrimary ? [{ path: join(config.dataDir, facePrimary.file_path), label: "active face primary" }] : []
+    assetId, imagePath: asset.file_path ? join(config.dataDir,asset.file_path) : undefined,
+    prompt: asset.original_prompt ?? undefined
   };
-  const job = insertProviderJob(db, { runId: run.id, provider: provider.name, status: "submitted", request });
-
+  const job = insertProviderJob(db, { runId:run.id, provider:provider.name, status:"submitted", request });
+  runService.appendRunEvent(run.id,"provider.requested",`Requested image analysis from ${provider.name}.`,{assetId,providerJobId:job.id});
+  // Keep prior approval invalid while a replacement check is in flight.
+  if (!mock) updateAssetIdentityGate(db,assetId,"checking");
   try {
-    const result = await provider.analyzeImage(request);
-    let objective: { identityScore: number; faceSimilarity: number | null; faceCount: number | null; gateStatus: string; evaluator?: unknown } | undefined;
-    if (evaluatedPack && facePrimary && asset.file_path) {
-      const evaluated = await evaluateIdentity(
-        config.identityEvaluatorUrl,
-        join(config.dataDir, facePrimary.file_path),
-        join(config.dataDir, asset.file_path)
-      );
-      const threshold = evaluatedPack.face_threshold;
-      const gateStatus = !evaluated.available || evaluated.similarity === null || threshold === null
-        ? "needs_human_review"
-        : evaluated.faceCount !== 1 || evaluated.similarity < threshold
-          ? "failed_face"
-          : "passed";
-      objective = {
-        identityScore: evaluated.similarity === null ? 0 : clampScore(Math.max(0, evaluated.similarity) * 100, 0),
-        faceSimilarity: evaluated.similarity,
-        faceCount: evaluated.faceCount,
-        gateStatus,
-        evaluator: { model: evaluated.model, models: evaluated.models, available: evaluated.available, error: evaluated.error ?? null }
-      };
-      runService.appendRunEvent(run.id, "image.analyzed", `Objective identity gate: ${gateStatus}.`, {
-        assetId,
-        faceSimilarity: evaluated.similarity,
-        faceCount: evaluated.faceCount,
-        threshold,
-        evaluatorAvailable: evaluated.available,
-        evaluatorModel: evaluated.model,
-        evaluatorError: evaluated.error ?? null
-      });
-    } else {
-      objective = {
-        identityScore: 0,
-        faceSimilarity: null,
-        faceCount: null,
-        gateStatus: asset.identity_gate_status === "legacy_unverified" ? "legacy_unverified" : "needs_human_review"
-      };
-    }
-    const normalized = normalizeAnalysisResult(result, objective);
-    if (normalized.identityGateStatus === "passed" && normalized.qualityScore < 75) {
-      normalized.identityGateStatus = "failed_quality";
-    }
-    const analysis = insertAssetAnalysis(db, { assetId, ...normalized });
-    updateAssetStatus(db, assetId, asset.status === "raw_generation" ? "candidate" : asset.status);
-    const updatedAsset = updateAssetIdentityGate(db, assetId, normalized.identityGateStatus);
-    const updatedJob = updateProviderJob(db, job.id, { status: result.status, response: result });
-    runService.appendRunEvent(run.id, "provider.completed", `${provider.name} completed image analysis.`, { providerJobId: updatedJob.id, assetId });
-    runService.appendRunEvent(run.id, "image.analyzed", "Image analysis stored for review.", {
-      assetId,
-      analysisId: analysis.id,
-      identityScore: analysis.identity_score,
-      identityGateStatus: analysis.identity_gate_status,
-      faceSimilarity: analysis.face_similarity
+    const [comparison, review, dimensions] = await Promise.all([
+      !mock && face && request.imagePath
+        ? evaluateIdentity(config.identityEvaluatorUrl,join(config.dataDir,face.file_path),request.imagePath) : null,
+      (async () => {
+        if (!mock && provider.name === "mock-image-analysis") throw Error("A live reviewer is required for real images.");
+        return provider.analyzeImage(request);
+      })().then(result=>({result,error:null})).catch((e:unknown)=>({result:null,error:e instanceof Error ? e.message : "Review failed"})),
+      !mock && request.imagePath ? sharp(request.imagePath).metadata().then(({width,height})=>({width,height})).catch(()=>null) : null
+    ]);
+    const similarity = comparison?.faceCount === 1 ? comparison.similarity : null;
+    const threshold = pack?.face_threshold;
+    const faceFailed = comparison?.faceCount != null && comparison.faceCount !== 1 ||
+      (similarity != null && threshold != null && similarity < threshold);
+    const verified = similarity != null && threshold != null && !faceFailed &&
+      pack?.references?.some(r=>r.id===face?.id && r.role==="face_primary" && r.is_primary===1);
+    const identityScore = mock ? Math.round((review.result?.identityMatch ?? 0)*100) :
+      similarity == null ? null : Math.round(Math.max(0,similarity)*100);
+    const result = review.result;
+    const quality = result?.metadata.qualityScore;
+    const story = result?.metadata.storyFitScore;
+    const available = result?.status==="completed" && typeof quality==="number" && typeof story==="number";
+    const wrongSize = !mock && (!dimensions || (manifest?.frame &&
+      (manifest.frame.width !== dimensions.width || manifest.frame.height !== dimensions.height)));
+    const qualityIssues = [...(result?.qualityNotes ?? [])];
+    if (wrongSize) qualityIssues.push("Output dimensions could not be verified against the requested frame.");
+    const gate = faceFailed ? "failed_face" : !available ? "review_unavailable" :
+      wrongSize || quality < 75 || story < 70 ? "failed_quality" : verified ? "passed" : "needs_human_review";
+    const identityMatch = mock ? "strong" : faceFailed ? "failed" : verified ? "verified" : similarity == null ? "unavailable" : "uncalibrated";
+    const identityNotes = mock ? "Simulated check" : comparison?.faceCount != null && comparison.faceCount !== 1
+      ? `Detected ${comparison.faceCount} faces. One is required.` : similarity == null ? "Face comparison unavailable."
+      : `Face similarity ${similarity.toFixed(3)} · ${threshold == null ? "No calibrated threshold" : "Threshold " + threshold.toFixed(3)}`;
+    const summary = available ? `Quality ${quality}/100 · Story fit ${story}/100` : "Visual check unavailable. Retry the check.";
+    const failure = review.error ?? (!available ? "Visual check incomplete" : null);
+    const analysis = insertAssetAnalysis(db, {
+      assetId, provider:provider.name, score:null, summary, identityMatch, identityScore,
+      qualityScore: available ? quality : null, storyFitScore: available ? story : null,
+      platformFit:result?.platformFit ?? [], qualityIssues, identityNotes, suggestedPromptFixes:result?.suggestedPromptFixes ?? [],
+      altText:result?.altText, recommendedAction: !available ? "retry_check" : gate.startsWith("failed") ? "revise_prompt" :
+        verified || mock ? "approve_for_draft" : "preview_only",
+      faceSimilarity:similarity, faceCount:comparison?.faceCount, identityGateStatus:gate,
+      raw:{version:2,visualQa:result,identityEvaluator:comparison,dimensions,error:failure}
     });
-    runService.attachRunArtifact(run.id, "image_analysis", "Image Analysis", { assetId, analysis });
-    runService.completeRun(run.id, "Image analysis completed.");
-    return { run, asset: updatedAsset, analysis, providerJob: updatedJob };
+    if (getAsset(db,assetId)?.status === "raw_generation") updateAssetStatus(db,assetId,"candidate");
+    const updatedAsset = updateAssetIdentityGate(db,assetId,gate);
+    const updatedJob = updateProviderJob(db,job.id,{status:failure ? "failed" : "completed",response:result ?? {error:failure}});
+    runService.appendRunEvent(run.id,failure ? "provider.failed" : "provider.completed",failure ?? summary,{assetId,providerJobId:job.id});
+    runService.appendRunEvent(run.id,"image.analyzed",identityNotes,{assetId,analysisId:analysis.id,faceSimilarity:similarity,identityGateStatus:gate,dimensions});
+    runService.attachRunArtifact(run.id,"image_analysis","Image Analysis",{assetId,analysis});
+    if (failure) runService.failRun(run.id,failure);
+    else runService.completeRun(run.id,"Image analysis completed.");
+    return {run:getRun(db,run.id)!,asset:updatedAsset,analysis,providerJob:updatedJob};
   } catch (error) {
     const message = error instanceof Error ? error.message : "Image analysis failed";
-    const updatedJob = updateProviderJob(db, job.id, { status: "failed", response: { error: message } });
-    runService.appendRunEvent(run.id, "provider.failed", message, { providerJobId: updatedJob.id, provider: provider.name });
-    runService.failRun(run.id, message);
-    return { run, asset, providerJob: updatedJob, error: message };
+    const updatedJob = updateProviderJob(db,job.id,{status:"failed",response:{error:message}});
+    const updatedAsset = updateAssetIdentityGate(db,assetId,"review_unavailable");
+    runService.appendRunEvent(run.id,"provider.failed",message,{assetId,providerJobId:job.id});
+    runService.failRun(run.id,message);
+    return {run:getRun(db,run.id)!,asset:updatedAsset,providerJob:updatedJob,error:message};
   }
 }
 
@@ -800,17 +743,9 @@ export function reviewAsset(db: AppDatabase, runService: RunService, assetId: st
   if (!assetStates.has(status)) {
     throw new Error(`Unsupported asset status: ${status}`);
   }
-  const enforcementMode = getSetting(db, "identityEnforcementMode") ?? "shadow";
-  if (enforcementMode === "enforced" && ["approved_reference", "approved_post_asset", "published"].includes(status)) {
-    const current = getAsset(db, assetId);
-    if (!current || current.identity_gate_status !== "passed") {
-      throw new Error("Asset must pass the active Identity Pack gate before approval or publishing.");
-    }
-    const manifest = current.generation_manifest as Record<string, unknown>;
-    if (manifest.bodyReviewOnly === true) {
-      updateAssetIdentityGate(db, assetId, "failed_body_review");
-      throw new Error("Full-body assets require an active accepted character LoRA before approval.");
-    }
+  if (["approved_reference","approved_post_asset","published"].includes(status)) {
+    const current = getAsset(db,assetId);
+    if (!current || !eligibleForPost(db,current)) throw new Error("Approval requires a verified identity match and a passing visual review.");
   }
   const asset = updateAssetStatus(db, assetId, status, { reviewReason: reason ?? null, reviewedAt: new Date().toISOString() });
   if (asset.run_id) {

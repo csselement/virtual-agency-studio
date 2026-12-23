@@ -263,7 +263,7 @@ function passingAsset(assets: AssetSummary[]) {
   return assets.find((asset) => {
     const analysis = asset.latestAnalysis;
     if (!analysis) return false;
-    return analysis.identity_score >= 75 && analysis.quality_score >= 70 && analysis.recommended_action !== "revise_prompt";
+    return (asset.provider === "mock-image-generation" || asset.identity_gate_status === "passed") && (analysis.quality_score ?? -1) >= 75 && analysis.recommended_action === "approve_for_draft";
   });
 }
 
@@ -411,7 +411,7 @@ export async function runDailyActivityAutomation(
   if (!passing) {
     runService.appendRunEvent(run.id, "review.required", "No analyzed image passed the automated draft threshold.", {
       gate: "asset_review",
-      threshold: { identityScore: 75, qualityScore: 70 }
+      threshold: { identity: "calibrated", qualityScore: 75, storyFitScore: 70 }
     });
     return { run: runService.updateRunStatus(run.id, "needs_review"), candidates, selectedCandidate, promptRecipe: recipe, assets: analyzedAssets, analyses, draft: null };
   }

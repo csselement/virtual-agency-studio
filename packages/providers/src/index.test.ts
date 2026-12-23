@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   ComfyUICloudImageGenerationProvider,
-  HermesCreativeTextProvider,
+  HermesCreativeTextProvider, HermesImageAnalysisProvider,
   HermesImageGenerationProvider,
   MockImageAnalysisProvider,
   MockImageGenerationProvider,
@@ -37,6 +37,12 @@ describe("mock providers", () => {
   it("fails clearly when Hermes is not configured", async () => {
     const provider = new HermesImageGenerationProvider({});
     await expect(provider.generateImage({ prompt: "demo" })).rejects.toThrow("HERMES_BASE_URL");
+  });
+
+  it.each(["HTTP 400: model unsupported","{}",'{"qualityScore":95,"storyFitScore":null}'])("rejects missing visual evidence %s",async content=>{
+    vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{content}}]})));
+    const provider=new HermesImageAnalysisProvider({baseUrl:"http://127.0.0.1:8645",analysisPath:"/v1/chat/completions"});
+    await expect(provider.analyzeImage({assetId:"photo"})).rejects.toThrow(/unavailable/);
   });
 
   it("returns structured creative text from Hermes", async () => {

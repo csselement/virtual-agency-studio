@@ -160,3 +160,48 @@ export function linkDefaultPhotographyWorkflow(db: AppDatabase, workflowId = DEF
   const profile = seedDefaultPhotographyProfile(db);
   return upsertPhotographyProfile(db, { ...profile, comfyWorkflowId: workflowId, status: "active", isDefault: true }, profile.id);
 }
+
+const fieldProfiles = [
+  {
+    name: "35mm film · Documentary", slug:"documentary-35mm", make:"Nikon", model:"Nikon FM2", lens:"Nikkor 35mm f/2",
+    focal:35, aperture:4, iso:400, shutter:"1/125",
+    description:"Color negative film, available light and a little room around the subject.",
+    direction:"An unposed frame from a roll of 35mm ISO 400 color negative film, 35mm lens at f/4. Work at arm's length, a little off center. Let the surroundings tell part of the story.",
+    focus:"Gentle optical falloff with enough depth to read the working space.",
+    light:"Available side light, modest underexposure in the shadows, soft highlight shoulder.",
+    color:"A lab print with warm neutrals, muted greens and very fine irregular film grain."
+  },
+  {
+    name:"iPhone · Everyday", slug:"iphone-everyday", make:"Apple", model:"iPhone 15 Pro", lens:"Main camera, 24mm equivalent",
+    focal:24, aperture:1.78, iso:160, shutter:"1/100",
+    description:"Handheld phone camera, deep focus and mixed ambient light.",
+    direction:"An ordinary handheld iPhone photo taken by a friend in regular photo mode, 1x main camera at chest height, 24mm equivalent. Frame loosely with slightly tilted verticals and everyday clutter.",
+    focus:"Deep focus. Keep the background readable. Allow small movements to blur at the edges.",
+    light:"Mixed ambient light with occasional clipped bright reflections and open shadows.",
+    color:"Automatic white balance, modest phone sharpening, slight sensor noise in shade. No portrait blur or filters."
+  },
+  {
+    name:"Medium format · Portrait", slug:"medium-format-portrait", make:"Mamiya", model:"Mamiya 645", lens:"Sekor 80mm f/2.8",
+    focal:80, aperture:4, iso:160, shutter:"1/250",
+    description:"A calm environmental portrait on fine-grained professional film.",
+    direction:"A quiet environmental portrait shot on medium format color negative film, 80mm lens at f/4. Photograph the subject between poses with a relaxed expression.",
+    focus:"Focus on the nearer eye. Gradual transition into a still recognizable background.",
+    light:"Open shade with reflected daylight from one side, soft contrast and real shadows.",
+    color:"Fine-grained ISO 160 film, subtle warm skin tones and pale blue shadows, a straight scan."
+  }
+];
+
+export function seedFieldProfiles(db: AppDatabase) {
+  for (const p of fieldProfiles) {
+    const id = "photography_profile_" + p.slug;
+    if (db.prepare("select 1 from photography_profiles where id=? or slug=?").get(id, p.slug)) continue;
+    upsertPhotographyProfile(db, {
+      ...defaultCanonPhotographyProfile, isDefault:false, name:p.name, slug:p.slug, description:p.description,
+      brandTags:["observational","available light"], positivePrompt:p.direction,
+      capture:{ cameraMake:p.make, cameraModel:p.model, lensModel:p.lens, focalLengthMm:p.focal, aperture:p.aperture,
+        iso:p.iso, shutterSpeed:p.shutter, focusBehavior:p.focus, lightingStyle:p.light, colorIntent:p.color },
+      exif:{...defaultCanonPhotographyProfile.exif, make:p.make, model:p.model, lensModel:p.lens},
+      finish:{...defaultCanonPhotographyProfile.finish, grainStrength:p.iso===400 ? 0.15 : 0.03, sharpenAmount:0}
+    },id);
+  }
+}

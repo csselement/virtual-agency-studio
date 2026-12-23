@@ -703,6 +703,15 @@ body,
   display: grid;
   gap: 10px;
 }
+.va-compare {
+  grid-template-columns: minmax(0, 1fr) minmax(0, .56fr);
+}
+.va-compare a {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  text-decoration: none;
+}
 .va-preview img {
   display: block;
   width: 100%;

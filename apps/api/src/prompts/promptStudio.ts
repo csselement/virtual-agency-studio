@@ -136,7 +136,7 @@ export function composePromptRecipe(
       : getDefaultPhotographyProfile(db);
   if (!photographyProfile) throw new Error("An active Photography Profile is required before composing a prompt recipe.");
   const platformPersona = character.platformPersonas.find((persona) => persona.platform.toLowerCase() === input.platform.toLowerCase());
-  const scene = [brief?.visual_direction, brief?.caption_angle, brief?.desired_outputs].filter(Boolean).join("\n") || input.scene;
+  const scene = brief?.visual_direction || input.scene;
   const blocks = {
     characterCore: `${character.name}: ${character.summary ?? "Synthetic creator in Virtual Agency Studio."}`,
     constitution: constitution?.body ?? "No active constitution.",

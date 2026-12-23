@@ -45,9 +45,23 @@ def decode_image(value: str):
 
 
 def detect(image):
-    detector.setInputSize((image.shape[1], image.shape[0]))
-    _, faces = detector.detect(image)
-    return [] if faces is None else list(faces)
+    # YuNet can miss a face filling a high-resolution frame. Retry only a
+    # zero-detection result and align the original pixels, never a thumbnail.
+    height, width = image.shape[:2]
+    for size in (max(width, height), 640, 480, 320):
+        if size > max(width, height):
+            continue
+        scale = size / max(width, height)
+        view = image if scale == 1 else cv2.resize(
+            image, (max(1, round(width * scale)), max(1, round(height * scale))),
+            interpolation=cv2.INTER_AREA)
+        detector.setInputSize((view.shape[1], view.shape[0]))
+        _, faces = detector.detect(view)
+        if faces is not None and len(faces):
+            faces[:, :14:2] *= width / view.shape[1]
+            faces[:, 1:14:2] *= height / view.shape[0]
+            return list(faces)
+    return []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -87,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             with model_lock:
                 reference_aligned = recognizer.alignCrop(reference, reference_faces[0])
                 candidate_aligned = recognizer.alignCrop(candidate, candidate_faces[0])
-                reference_feature = recognizer.feature(reference_aligned)
+                reference_feature = recognizer.feature(reference_aligned).copy()
                 candidate_feature = recognizer.feature(candidate_aligned)
                 similarity = float(recognizer.match(reference_feature, candidate_feature, cv2.FaceRecognizerSF_FR_COSINE))
             self.send_json(200, {"faceCount": 1, "similarity": similarity, "model": "opencv-yunet-sface", "models": MODEL_INFO})

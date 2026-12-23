@@ -18,6 +18,7 @@ import type {
 
 export interface Board {
   enforceIdentity?: boolean;
+  simulation?: boolean;
   assets: ImageAsset[];
   drafts: Draft[];
   briefs: ContentBrief[];
@@ -52,7 +53,7 @@ export function blockedShot(d: Draft, board: Board) {
   if (asset.status === "rejected_identity_drift") return "Shot rejected for identity drift";
   if (asset.status !== "approved_post_asset") return "Shot no longer approved for this post";
   if (
-    board.enforceIdentity &&
+    asset.eligibleForPost === false || board.enforceIdentity &&
     (asset.identity_gate_status !== "passed" || asset.generation_manifest?.bodyReviewOnly === true)
   )
     return "Identity verification required";
@@ -108,10 +109,10 @@ export function decisions(data: AppData) {
           title: prefix
             ? prefix + " · Take " + take
             : short(a.latestAnalysis?.alt_text, 60) || "Shot · " + when(a.created_at),
-          statusLabel: a.identity_gate_status?.startsWith("failed")
+          statusLabel: a.latestAnalysis?.recommended_action === "retry_check" ? "Retry check" : a.identity_gate_status === "failed_quality" ? "Review quality" : a.identity_gate_status?.startsWith("failed")
             ? "Check identity"
             : a.latestAnalysis
-              ? "Select shot"
+              ? a.eligibleForPost === false ? "Review preview" : "Select shot"
               : "Check quality",
         };
       if (p.type === "career_direction") {

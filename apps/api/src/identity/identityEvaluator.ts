@@ -30,8 +30,8 @@ export async function evaluateIdentity(
     }
     const faceCount = Number(payload.faceCount);
     const similarity = Number(payload.similarity);
-    if (!Number.isInteger(faceCount) || !Number.isFinite(similarity) || similarity < -1 || similarity > 1) {
-      return { available: true, faceCount: Number.isInteger(faceCount) ? faceCount : null, similarity: null, model: String(payload.model ?? "unknown"), error: "Evaluator returned invalid scores" };
+    if (typeof payload.faceCount !== "number" || typeof payload.similarity !== "number" || !Number.isInteger(faceCount) || faceCount < 0 || !Number.isFinite(similarity) || similarity < -1 || similarity > 1) {
+      return { available: true, faceCount: null, similarity: null, model: String(payload.model ?? "unknown"), error: "Evaluator returned invalid scores" };
     }
     return { available: true, faceCount, similarity, model: String(payload.model ?? "opencv-yunet-sface"), models: payload.models };
   } catch (error) {

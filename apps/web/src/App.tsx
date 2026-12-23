@@ -138,6 +138,7 @@ interface WritingExemplar {
 }
 
 interface CharacterDetail extends CharacterSummary {
+  calibrated?: boolean;
   constitutions: ConstitutionVersion[];
   canon: CanonEntry[];
   memory: MemoryEntry[];
@@ -360,9 +361,9 @@ interface AssetAnalysis {
   provider: string;
   summary?: string | null;
   identity_match: string | null;
-  identity_score: number;
-  quality_score: number;
-  story_fit_score: number;
+  identity_score: number | null;
+  quality_score: number | null;
+  story_fit_score: number | null;
   platform_fit: string[];
   quality_issues: string[];
   identity_notes: string | null;
@@ -375,6 +376,7 @@ interface AssetAnalysis {
 }
 
 interface ImageAsset {
+  eligibleForPost?: boolean;
   id: string;
   character_id: string | null;
   run_id: string | null;
@@ -995,7 +997,9 @@ export function safeAssetAltText(altText: string | null | undefined, fallback: s
 }
 
 export function profileReferenceImage(referenceImages: ReferenceImage[]) {
-  return referenceImages.find((image) => image.status === "approved") ?? referenceImages[0] ?? null;
+  return referenceImages.find(image => image.status === "approved" && image.role === "face_primary" && image.is_primary === 1)
+    ?? referenceImages.find(image => image.status === "approved" && image.role === "legacy_origin")
+    ?? referenceImages.find(image => image.status === "approved") ?? referenceImages[0] ?? null;
 }
 
 export function agencyFacingPackageTitle(title: string | null | undefined, talentName?: string | null) {
@@ -1763,7 +1767,7 @@ export function buildTalentCareerSummary(character: CharacterSummary | Character
   const identityStability =
     hasCharacterDetail(character)
       ? character.constitutions.length && character.appearanceProfiles.length && character.voiceGuides.length
-        ? "Stable enough to book"
+        ? "Identity details saved"
         : "Needs identity work"
       : hasBirthRun
         ? "Birth activity exists"
@@ -2650,7 +2654,7 @@ function portfolioRisk(asset: ImageAsset) {
   const analysis = asset.latestAnalysis;
   if (!analysis) return "Identity and quality risk are unknown until review runs.";
   if (analysis.quality_issues.length) return `Medium: ${analysis.quality_issues[0]}.`;
-  if (analysis.identity_score < 0.7) return "Medium: identity match may be too weak for public use.";
+  if (analysis.identity_score != null && analysis.identity_score < 70) return "Medium: identity match may be too weak for public use.";
   return "Low. Keep caption and placement aligned with the current booking.";
 }
 
@@ -4470,7 +4474,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             ))}
           </div>
           <dl className="profile-facts dossier-facts">
-            <div><dt>Identity stability</dt><dd>{careerSummary.identityStability}</dd></div>
+            <div><dt>Identity stability</dt><dd>{currentIdentityPack?.status === "active" && currentIdentityPack.face_threshold != null ? "Calibrated" : "Preview only"}</dd></div>
             <div><dt>Development risk</dt><dd>{careerSummary.developmentRisk}</dd></div>
             <div><dt>Director approvals</dt><dd>{pendingProposals ? `${pendingProposals} waiting` : "Clear"}</dd></div>
             <div><dt>Reference</dt><dd>{profileReference ? profileReference.status.replaceAll("_", " ") : "None"}</dd></div>
@@ -4648,12 +4652,12 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
               </div>
               {!currentIdentityPack ? (
                 <div className="form-stack">
-                  <p>Mara's approved profile remains the immutable legacy origin. Create a pack before producing a new facial master.</p>
+                  <p>The approved portrait anchors previews. Create an identity pack to calibrate face checks.</p>
                   <button type="button" disabled={pendingAction === "create-pack"} onClick={() => runIdentityAction("create-pack", () => postJson(`/api/characters/${characterId}/identity-packs`, {}), "Identity Pack created in building state.")}>Create Identity Pack</button>
                 </div>
               ) : (
                 <div className="form-stack">
-                  <p>Production stays blocked until the face master, required angles, body canon, calibration set, and Flux PuLID workflow all pass.</p>
+                  <p>Post approval requires an active identity pack with a calibrated face check.</p>
                   <dl>
                     <div><dt>Approved references</dt><dd>{currentIdentityPack.coverage.approvedCount}</dd></div>
                     <div><dt>Role coverage</dt><dd>{currentIdentityPack.coverage.complete ? "Complete" : "Incomplete"}</dd></div>
@@ -5446,7 +5450,7 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
                 <button key={asset.id} className={`asset-card ${selectedAsset?.id === asset.id ? "selected" : ""}`} type="button" onClick={() => { setSelectedAssetId(asset.id); if (window.matchMedia("(max-width: 900px)").matches) document.querySelector(".asset-detail-panel")?.scrollIntoView({block:"start"}) }}>
                   <img src={`${apiBaseUrl()}/api/assets/${asset.id}/file`} alt={safeAssetAltText(asset.latestAnalysis?.alt_text, `Portfolio shot from ${formatDate(asset.created_at)}`)} />
                   <span><strong>{assetStatusLabel(asset.status)}</strong><small>{formatDate(asset.created_at)}</small></span>
-                  {asset.latestAnalysis && <em>{asset.latestAnalysis.identity_match} · {asset.latestAnalysis.identity_score}</em>}
+                  {asset.latestAnalysis && <em>{asset.latestAnalysis.identity_notes || "Check unavailable"}</em>}
                 </button>
               ))}
             </div>
@@ -5470,9 +5474,9 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
               {selectedAsset.latestAnalysis ? (
                 <div className="analysis-panel">
                   <div className="score-grid">
-                    <span><strong>{selectedAsset.latestAnalysis.identity_score}</strong><small>Identity</small></span>
-                    <span><strong>{selectedAsset.latestAnalysis.quality_score}</strong><small>Quality</small></span>
-                    <span><strong>{selectedAsset.latestAnalysis.story_fit_score}</strong><small>Story fit</small></span>
+                    <span><strong>{selectedAsset.latestAnalysis.identity_score ?? "—"}</strong><small>Identity</small></span>
+                    <span><strong>{selectedAsset.latestAnalysis.quality_score ?? "—"}</strong><small>Quality</small></span>
+                    <span><strong>{selectedAsset.latestAnalysis.story_fit_score ?? "—"}</strong><small>Story fit</small></span>
                   </div>
                   <p>{selectedAsset.latestAnalysis.identity_notes}</p>
                   <strong>Quality issues</strong>
@@ -5483,21 +5487,22 @@ function AssetLibraryPage({ data, navigate }: { data: AppData; navigate: (path: 
                   <small>Recommended: {selectedAsset.latestAnalysis.recommended_action}</small>
                 </div>
               ) : <EmptyState title="No quality review" body="Review this shot to see identity, quality, and platform-fit scores." />}
+              {!selectedAsset.eligibleForPost && <p>Preview only · Post approval requires verified identity and quality.</p>}
               <div className="asset-review-command">
                 <button className={!selectedAnalysis ? "primary-action" : ""} type="button" onClick={() => analyzeAsset(selectedAsset.id)}>
                   {selectedAnalysis ? "Review Quality Again" : "Review Quality"}
                 </button>
-                <button className={selectedAnalysis ? "primary-action" : ""} type="button" onClick={() => reviewAsset(selectedAsset.id, "approved_post_asset")} disabled={Boolean(assetReviewPending)} aria-busy={assetReviewPending === "approved_post_asset"}>
+                <button className={selectedAnalysis ? "primary-action" : ""} type="button" onClick={() => reviewAsset(selectedAsset.id, "approved_post_asset")} disabled={!selectedAsset.eligibleForPost || Boolean(assetReviewPending)} aria-busy={assetReviewPending === "approved_post_asset"}>
                   {assetReviewPending === "approved_post_asset" ? "Approving" : selectedAsset.status === "approved_post_asset" ? "Approved for post" : "Approve for post"}
                 </button>
-                <button type="button" onClick={() => createDraftFromAsset(selectedAsset.id)} disabled={selectedAsset.status !== "approved_post_asset" || Boolean(assetReviewPending)}>Create post</button>
+                <button type="button" onClick={() => createDraftFromAsset(selectedAsset.id)} disabled={!selectedAsset.eligibleForPost || selectedAsset.status !== "approved_post_asset" || Boolean(assetReviewPending)}>Create post</button>
                 <button type="button" onClick={() => regenerateAsset(selectedAsset.id)} disabled={!selectedAsset.prompt_recipe_id}>Generate another take</button>
               </div>
               <details className="editor-drawer asset-decision-drawer">
                 <summary>Decision note and alternates</summary>
                 <label>Review reason<textarea value={reviewReason} onChange={(event) => setReviewReason(event.target.value)} placeholder="Optional review note" /></label>
                 <div className="button-stack">
-                  <button type="button" onClick={() => reviewAsset(selectedAsset.id, "approved_reference")} disabled={Boolean(assetReviewPending)} aria-busy={assetReviewPending === "approved_reference"}>{assetReviewPending === "approved_reference" ? "Approving" : "Approve reference"}</button>
+                  <button type="button" onClick={() => reviewAsset(selectedAsset.id, "approved_reference")} disabled={!selectedAsset.eligibleForPost || Boolean(assetReviewPending)} aria-busy={assetReviewPending === "approved_reference"}>{assetReviewPending === "approved_reference" ? "Approving" : "Approve reference"}</button>
                   <button type="button" onClick={() => reviewAsset(selectedAsset.id, "rejected_identity_drift")} disabled={Boolean(assetReviewPending)} aria-busy={assetReviewPending === "rejected_identity_drift"}>{assetReviewPending === "rejected_identity_drift" ? "Rejecting" : "Reject identity drift"}</button>
                   <button type="button" onClick={() => reviewAsset(selectedAsset.id, "rejected_quality")} disabled={Boolean(assetReviewPending)} aria-busy={assetReviewPending === "rejected_quality"}>{assetReviewPending === "rejected_quality" ? "Rejecting" : "Reject quality"}</button>
                 </div>
@@ -6608,11 +6613,12 @@ function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: stri
                 </select>
               </label>
               <label>
-                Analysis
+                Analysis for other providers
                 <select value={settings.defaultAnalysisProvider} onChange={(event) => update({ defaultAnalysisProvider: event.target.value })}>
                   <option value="mock">Mock</option>
                   <option value="hermes">Hermes</option>
                 </select>
+                <small>Live Comfy Cloud photos use Qwen for visual review. The local face check runs separately.</small>
               </label>
               <div className="settings-action-grid">
                 <button className="primary-action" type="button" onClick={save} disabled={!routingDirty}>{routingDirty ? "Save routing" : "Routing saved"}</button>

@@ -22,7 +22,8 @@ import { migrateDatabase, openDatabase } from "./db/database";
 import { registerLifeRoutes } from "./life/routes";
 import { migrateLifeDatabase } from "./life/schema";
 import { registerPhotographyRoutes } from "./photography/routes";
-import { seedDefaultPhotographyProfile } from "./photography/profiles";
+import { eligibleForPost } from "./assets/approval";
+import { seedDefaultPhotographyProfile, seedFieldProfiles } from "./photography/profiles";
 import { migratePhotographyDatabase } from "./photography/schema";
 import {
   getActivityCandidate, getContentBrief, getPromptRecipe, listReferenceImages,
@@ -68,7 +69,7 @@ import {
   upsertPlatformPersona
 } from "./db/repositories";
 import {
-  activateIdentityPack,
+  getActiveIdentityPack, activateIdentityPack,
   activateLoraModel,
   addCalibrationSamples,
   candidateStages,
@@ -109,6 +110,7 @@ export function buildApp(config: ApiConfig) {
   migrateLifeDatabase(db);
   migratePhotographyDatabase(db);
   seedDefaultPhotographyProfile(db);
+  seedFieldProfiles(db);
   const runService = new RunService(db);
   const runQueue = new RunQueue(db, runService);
   const automationScheduler = new AutomationScheduler(db, config, runService);
@@ -200,13 +202,14 @@ export function buildApp(config: ApiConfig) {
     return {
       board: {
         enforceIdentity: getSetting(db, "identityEnforcementMode") === "enforced",
+        simulation: getProviderSettings(db,config).mockProviders,
         stories: db.prepare(`select character_id, title, status, planning_run_id, 'arc' as kind from life_arcs
           union all select character_id, title, status, planning_run_id, 'experience' as kind from experiences`).all(),
-        assets: assets.map(({original_prompt, negative_prompt, metadata, ...asset}) => asset),
+        assets: assets.map(({original_prompt, negative_prompt, metadata, ...asset}) => ({...asset, eligibleForPost: eligibleForPost(db,asset)})),
         drafts, events: publishingEvents, briefs: listContentBriefs(db),
         recipes: listPromptRecipes(db).map(({recipe, negative_prompt, ...row}) => row),
         people: characters.map(c => ({
-          ...c, referenceImages: listReferenceImages(db, c.id),
+          ...c, calibrated: getActiveIdentityPack(db,c.id)?.face_threshold != null, referenceImages: listReferenceImages(db, c.id),
           identityProposals: pendingIdentityProposals.filter(p => p.character_id === c.id), recentRuns: []
         }))
       },
@@ -846,7 +849,7 @@ export function buildApp(config: ApiConfig) {
       runId: request.query.runId,
       status: request.query.status,
       platformFit: request.query.platformFit
-    })
+    }).map(asset=>({...asset,eligibleForPost:eligibleForPost(db,asset)}))
   }));
 
   app.get<{ Params: { id: string } }>("/api/assets/:id", async (request, reply) => {
@@ -854,7 +857,7 @@ export function buildApp(config: ApiConfig) {
     if (!asset) {
       return reply.code(404).send({ error: "Asset not found" });
     }
-    return { asset, analyses: listAssetAnalyses(db, request.params.id) };
+    return { asset: {...asset,eligibleForPost:eligibleForPost(db,asset)}, analyses: listAssetAnalyses(db, request.params.id) };
   });
 
   app.get<{ Params: { id: string } }>("/api/assets/:id/file", async (request, reply) => {

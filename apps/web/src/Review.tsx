@@ -1,3 +1,4 @@
+import { apiBaseUrl } from "./App";
 import { useState, useEffect } from "react";
 import { ArrowRight, CaretLeft } from "@phosphor-icons/react";
 import {
@@ -99,7 +100,8 @@ export function Review({ data, navigate }: View) {
                 "Refreshing review…"
               ) : (
                 <>
-                  This item is no longer in the queue. <button onClick={() => navigate(back)}>View queue</button>
+                  This item is no longer in the queue.{" "}
+                  <button onClick={() => navigate(back)}>View queue</button>
                 </>
               )}
             </div>
@@ -138,14 +140,17 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   const run = data.runs.find((r) => r.id === runId);
   const base = "/api/assets/" + assetId,
     profile = "/characters/" + p.talentId;
-  const reference = portrait(data, p.talentId);
+  const source = (a?.generation_manifest?.referenceImages as { id: string }[] | undefined)?.[0];
+  const reference = source
+    ? apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + source.id + "/file"
+    : portrait(data, p.talentId);
   const analysis = a?.latestAnalysis;
   const blocked = d ? blockedShot(d, board) : "";
   const brief = board.briefs.find((b) => b.id === d?.content_brief_id && b.character_id === d.character_id);
-  const identityHold =
-    board.enforceIdentity &&
-    (a?.identity_gate_status !== "passed" || a.generation_manifest?.bodyReviewOnly === true);
-  const failedMatch = a?.identity_gate_status?.startsWith("failed");
+  const identityHold = !a?.eligibleForPost;
+  const failedMatch = a?.identity_gate_status === "failed_face";
+  const retry = analysis?.recommended_action === "retry_check";
+  const frame = a?.generation_manifest?.frame as { width: number; height: number } | undefined;
   const reconsider =
     failedMatch ||
     /regenerat|reject|fix|revise/i.test(analysis?.recommended_action ?? "") ||
@@ -178,15 +183,16 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
       )}
       <fieldset disabled={busy} className="va-fields">
         {a && (
-          <div className="va-preview">
+          <div className={!d && reference ? "va-preview va-compare" : "va-preview"}>
             <a href={shot(a.id)} target="_blank" rel="noreferrer">
               <img src={shot(a.id)} alt={p.previewAlt} />
+              {!d && <small>Take{frame ? ` · ${frame.width} × ${frame.height}` : ""}</small>}
             </a>
             {!d && reference && (
-              <details>
-                <summary>Identity reference</summary>
+              <a href={reference} target="_blank" rel="noreferrer">
                 <img src={reference} alt={p.talentName} />
-              </details>
+                <small>Identity reference</small>
+              </a>
             )}
           </div>
         )}
@@ -199,12 +205,11 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                 {!identityHold && !failedMatch && (
                   <strong>{analysis.recommended_action?.replaceAll("_", " ")}</strong>
                 )}
-                <p>{analysis.summary || analysis.identity_notes}</p>
-                <small>
-                  Visual similarity · {analysis.identity_match?.replaceAll("_", " ") ?? "Unchecked"}
-                  <br />
-                  Identity verification ·{a.identity_gate_status?.replaceAll("_", " ")}
-                </small>
+                <strong>{analysis.summary}</strong>
+                <small>{analysis.identity_notes}</small>
+                {analysis.provider === "comfy-qwen3-vl" && (
+                  <small>Visual review · Qwen VL &nbsp; / &nbsp; Face check · SFace</small>
+                )}
                 {!!analysis.quality_issues.length && (
                   <ul>
                     {analysis.quality_issues.map((s, i) => (
@@ -220,24 +225,32 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                 )}
               </>
             ) : null}
-            {failedMatch && !identityHold && (
+            {identityHold && (
               <div className="va-note">
-                Identity check failed. Compare this shot with the reference before deciding.
+                {failedMatch
+                  ? "Face check failed"
+                  : a.identity_gate_status === "failed_quality"
+                    ? "Quality check failed"
+                    : a.generation_manifest?.previewOnly
+                      ? "Preview only · Identity uncalibrated"
+                      : "Post approval requires verified identity and quality."}
               </div>
             )}
-            {identityHold && <div className="va-note">Approval requires a verified identity match.</div>}
             <label>
               Review note
               <input value={reason} onChange={(e) => setReason(e.target.value)} />
             </label>
             <div className="va-actions">
               <button
-                className={!analysis ? "va-primary" : ""}
+                className={!analysis || retry ? "va-primary" : ""}
                 onClick={() => submit(() => postJson(base + "/analyze", {}))}
               >
-                {analysis ? "Recheck" : "Check quality"}
+                {retry ? "Retry check" : analysis ? "Recheck" : "Check quality"}
               </button>
-              {analysis && (
+              {!analysis && a.provider === "comfyui-cloud-image-generation" && (
+                <small>Comfy Cloud review · Local face check</small>
+              )}
+              {analysis && !identityHold && (
                 <>
                   <button
                     disabled={identityHold}
@@ -280,7 +293,9 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                     })
                   }
                 >
-                  Generate with suggested changes
+                  {analysis.suggested_prompt_fixes.length
+                    ? "Generate with suggested changes"
+                    : "Generate another take"}
                 </button>
               </details>
             )}
@@ -487,7 +502,12 @@ function Post({ d, submit, back, blocked }: { d: Draft; submit: Submit; back: st
       )}
       <div className="va-tabs">
         {variants.map((x) => (
-          <button key={x.id} disabled={editing} aria-pressed={selected === x.id} onClick={() => setSelected(x.id)}>
+          <button
+            key={x.id}
+            disabled={editing}
+            aria-pressed={selected === x.id}
+            onClick={() => setSelected(x.id)}
+          >
             {x.platform}
           </button>
         ))}
@@ -588,7 +608,9 @@ function Post({ d, submit, back, blocked }: { d: Draft; submit: Submit; back: st
             </>
           )}
           <details>
-            <summary>{needs ? "Request changes or reject" : ready ? "Request changes" : "Reject post"}</summary>
+            <summary>
+              {needs ? "Request changes or reject" : ready ? "Request changes" : "Reject post"}
+            </summary>
             <label>
               Reason
               <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
