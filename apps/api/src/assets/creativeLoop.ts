@@ -1,4 +1,4 @@
-import { directions,singleMug,detailCrops,edgeCrops,mugOrientation } from "../providers/direction";
+import { obliquePortrait, directions,singleMug,detailCrops,gazeCrops,edgeCrops,mugOrientation } from "../providers/direction";
 import type { Direction } from "@virtual-agency/providers";
 import sharp from "sharp";
 import { eligibleForPost } from "./approval";
@@ -24,7 +24,7 @@ import {
   type AssetSummary,
   type ComfyWorkflowSummary
 } from "../db/repositories";
-import { evaluateIdentity } from "../identity/identityEvaluator";
+import { evaluateIdentity, detectPalms } from "../identity/identityEvaluator";
 import { calibrationAnchor, getPreviewIdentityPack, getActiveIdentityPack, getActiveLoraModel, getIdentityPack, getLoraModel } from "../identity/identityPacks";
 import {
   getComfyImageGenerationProvider,
@@ -396,7 +396,7 @@ export async function generateImageFromPromptRecipe(
   }
   const continuity=resolved.map(r=>r.entry);
   const activeComfyWorkflow = applyPhotographyFinishToWorkflow(
-    nativeReference && configured ? referencePhoto(configured, frame, continuity.map(e=>e.category)) : configured,
+    nativeReference && configured ? referencePhoto(configured, frame, continuity.map(e=>e.category), !recipe.experience_scene_id && obliquePortrait(recipe.recipe,promptSuffix)) : configured,
     photographyProfile
   );
   const workflowIdentityMethod = String((activeComfyWorkflow as unknown as Record<string, unknown> | null)?.identity_method ?? "");
@@ -724,6 +724,7 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
   runService.updateRunStatus(run.id, "running");
   const target=manifest?.direction??directions({},manifest?.prop?.description);
   const request = {
+    inspectLimbs:!!manifest?.prop || /\b(?:hand(?:s|ful)?|wrists?|thumbs?|fingers?|grip\w*|hold\w*|arms?|forearms?|sleeves?|elbows?|reach\w*|carry\w*|crossed|folded)\b/i.test(asset.original_prompt??""),
     checkSingleHandle: singleMug(manifest?.prop?.description),
     direction:target,requiredHandleSide:target.handleSide,
     propLabel:manifest?.continuity?.find(e=>e.category==="prop")?.name,
@@ -741,10 +742,12 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
         ? evaluateIdentity(config.identityEvaluatorUrl,join(config.dataDir,face.file_path),request.imagePath) : null,
       (async () => {
         if (!mock && provider.name === "mock-image-analysis") throw Error("A live reviewer is required for real images.");
+        const palms = request.inspectLimbs && request.imagePath && provider.name==="comfy-qwen3-vl" ?
+          await detectPalms(config.identityEvaluatorUrl,request.imagePath):undefined;
         const reversedPng = (request.checkSingleHandle || Object.values(target).some(Boolean)) && request.imagePath && provider.name==="comfy-qwen3-vl"
           ? await sharp(request.imagePath).rotate().flop().png().toBuffer() : undefined;
-        const detailViews=request.imagePath ? (box:import("@virtual-agency/providers").Box,kind:"vessel"|"eyes"|"edges")=>
-          kind==="edges"?edgeCrops(request.imagePath!,box):detailCrops(request.imagePath!,box,kind==="eyes"?0.025:0.35) : undefined;
+        const detailViews=request.imagePath ? (box:import("@virtual-agency/providers").Box,kind:"vessel"|"eyes"|"edges"|"arms"|"hand")=>
+          kind==="edges"?edgeCrops(request.imagePath!,box):kind==="eyes"?gazeCrops(request.imagePath!,box):detailCrops(request.imagePath!,box,kind==="arms"?0.1:kind==="hand"?0.45:0.35) : undefined;
         if (library.length && request.imagePath) {
           const paths=library.map((entry,i)=>{
             const expected=manifest.referenceImages?.[i+1];
@@ -753,7 +756,7 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
             if (!ref || provider.name!=="comfy-qwen3-vl") throw Error("Library comparison unavailable.");
             return join(config.dataDir,ref.file_path);
           });
-          return provider.analyzeImage({...request,reversedPng,comparisonPng:await libraryComparison(request.imagePath,paths),
+          return provider.analyzeImage({...request,palms,reversedPng,comparisonPng:await libraryComparison(request.imagePath,paths),
             categories:library.map(e=>e.category),detailViews});
         }
         if (manifest?.prop && request.imagePath) {
@@ -762,9 +765,9 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
             r.status!=="rejected" && r.sha256 && r.sha256===expected.sha256);
           if (!prop || provider.name!=="comfy-qwen3-vl") throw Error("Object comparison unavailable.");
           const comparisonPng = await objectComparison(request.imagePath,join(config.dataDir,prop.file_path));
-          return provider.analyzeImage({...request,reversedPng,comparisonPng,detailViews});
+          return provider.analyzeImage({...request,palms,reversedPng,comparisonPng,detailViews});
         }
-        return provider.analyzeImage({...request,reversedPng,detailViews});
+        return provider.analyzeImage({...request,palms,reversedPng,detailViews});
       })().then(result=>({result,error:null})).catch((e:unknown)=>({result:null,error:e instanceof Error ? e.message : "Review failed"})),
       !mock && request.imagePath ? sharp(request.imagePath).metadata().then(({width,height})=>({width,height})).catch(()=>null) : null
     ]);
@@ -794,8 +797,10 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
     const objectNote = object ? `Object · ${object}${sideNote} — ${result?.metadata.objectNotes || "Check the reference."}` : "";
     if (object && object !== "match") qualityIssues.push(objectNote);
     if (wrongSize) qualityIssues.push("Output dimensions could not be verified against the requested frame.");
+    const limbReview=result?.metadata.limbReview as {verdict?:string}|undefined;
+    const unresolved=limbReview?.verdict==="uncertain" || (request.inspectLimbs && provider.name==="comfy-qwen3-vl" && !limbReview);
     const gate = faceFailed ? "failed_face" : !available ? "review_unavailable" :
-      wrongSize || result?.metadata.anatomyIssue===true || directionVerdicts.includes("mismatch") || verdicts.includes("mismatch") || object === "mismatch" || quality < 75 || story < 70 ? "failed_quality" : verified && !directionVerdicts.includes("uncertain") && !verdicts.includes("uncertain") && object !== "uncertain" ? "passed" : "needs_human_review";
+      wrongSize || result?.metadata.anatomyIssue===true || directionVerdicts.includes("mismatch") || verdicts.includes("mismatch") || object === "mismatch" || quality < 75 || story < 70 ? "failed_quality" : verified && !unresolved && !directionVerdicts.includes("uncertain") && !verdicts.includes("uncertain") && object !== "uncertain" ? "passed" : "needs_human_review";
     const identityMatch = mock ? "strong" : faceFailed ? "failed" : verified ? "verified" : similarity == null ? "unavailable" : threshold != null ? "within_threshold" : "uncalibrated";
     const identityNotes = mock ? "Simulated check" : comparison?.faceCount != null && comparison.faceCount !== 1
       ? `Detected ${comparison.faceCount} faces. One is required.` : similarity == null ? "Face comparison unavailable."

@@ -45,3 +45,21 @@ it("only orients a clean, isolated side opening", async () => {
   expect(await referenceLoop(await sharp(mug).flop().png().toBuffer())).toBe("left");
   expect(await referenceLoop(await render(""))).toBeUndefined();
 });
+import { obliquePortrait, poseGuidance, blocking } from "./direction";
+it("preserves head angle independently of the gaze target", () => {
+  expect(obliquePortrait({ blocks: { scene: "Near profile at the wheel" } })).toBe(true);
+  expect(obliquePortrait({ generationSettings: { gaze: "up" } })).toBe(true);
+  expect(obliquePortrait({ generationSettings: { gaze: "lens" } })).toBe(false);
+  expect(blocking({ gaze: "down" })).not.toContain("from the front");
+  expect(blocking({ gaze: "lens" })).not.toContain("squarely");
+});
+it("applies overlap and grip cues only where appropriate", () => {
+  expect(poseGuidance("Resting her chin on her hands")).not.toContain("At a crossing");
+  expect(poseGuidance("Her forearm rests on a folded towel")).not.toContain("At a crossing");
+  expect(poseGuidance("She crosses a street")).not.toContain("At a crossing");
+  expect(poseGuidance("She crosses her arms")).toContain("At a crossing");
+  expect(poseGuidance("Folded forearms on a rail")).toContain("At a crossing");
+  expect(poseGuidance("Resting her chin on her hands")).not.toContain("grip");
+  expect(poseGuidance("Holding the mug", mug)).toContain("rigid");
+  expect(poseGuidance("A headshot")).toBe("");
+});

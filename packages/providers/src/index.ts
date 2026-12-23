@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 
-import {anatomyIssue,corroborateGaze,directionChecks,normalizeGeometry,propBox,validBox,type Direction,type Box} from "./direction.js";
+import {palmEvidence,junctionRegion,checkJunction,overlapsVessel,assessLimbs,limbRegions,locateLimbs,traceArms,auditOverlap,auditHand} from "./anatomy.js";
+import {corroborateGaze,directionChecks,normalizeGeometry,propBox,validBox,type Direction,type Box} from "./direction.js";
 export type {Direction,Box} from "./direction.js";
 export type ProviderJobStatus = "queued" | "submitted" | "completed" | "failed";
 
@@ -46,7 +47,9 @@ export interface AnalyzeImageRequest {
   reversedPng?: Uint8Array;
   direction?: Direction;
   propLabel?: string;
-  detailViews?: (box:Box,kind:"vessel"|"eyes"|"edges")=>Promise<readonly [Uint8Array,Uint8Array]|undefined>;
+  inspectLimbs?:boolean;
+  palms?: import("./anatomy.js").Palm[];
+  detailViews?: (box:Box,kind:"vessel"|"eyes"|"edges"|"arms"|"hand")=>Promise<readonly [Uint8Array,Uint8Array]|undefined>;
   categories?: string[];
   requiredHandleSide?: "left" | "right";
   assetId: string;
@@ -847,7 +850,7 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
     const target = request.direction ?? {};
     const inspectVessel = request.checkSingleHandle && !!request.comparisonPng;
     const original =
-      inspectVessel || Object.values(target).some(Boolean)
+      request.inspectLimbs || inspectVessel || Object.values(target).some(Boolean)
         ? await uploadComfyReferenceImage(baseUrl, apiKey, { id: request.assetId, path: request.imagePath })
         : undefined;
     const reversed =
@@ -896,7 +899,7 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
             ...nodes(
               11,
               original.name,
-              "Audit the person's anatomy. First list the visible wrist cuffs and their individual positions. Trace the corresponding sleeves, including anything crossing horizontally behind the elbows. Count each cuff separately, even one without a hand. Then count the upper arms, forearms and hands. Return only JSON with fields cuffs (array of position strings), upperArms, forearms, hands (integers), impossible (boolean for duplicated or disconnected limbs) and note (short explanation).",
+              locateLimbs,
             ),
           }
         : {}),
@@ -982,26 +985,24 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
       review.metadata.observations = { front, mirror };
     }
     const anatomy = read(details, "13");
-    const issue = anatomyIssue(anatomy);
-    if (original) review.metadata.anatomy = anatomy;
-    if (issue) {
-      review.qualityNotes.push(issue);
-      review.metadata.anatomyIssue = true;
-    }
+    const palms=palmEvidence(request.palms);
+    const regions=limbRegions(anatomy,validBox(front.faceBox),palms);
+    const inspect=!!original && (request.inspectLimbs||regions.hands.length>0||Number(anatomy.forearms)>0);
     const box = inspectVessel ? propBox(front, mirror) : undefined;
     const face = target.gaze ? validBox(front.faceBox) : undefined;
+    const joint=inspect?junctionRegion(regions):undefined;
     const detailNodes: Record<string, unknown> = {};
     const addViews = async (
       key: number,
       region: Box | undefined,
-      kind: "vessel" | "eyes" | "edges",
+      kind: "vessel" | "eyes" | "edges" | "arms" | "hand" | "joint",
       question: string,
     ) => {
       if (!region || !request.detailViews) return;
-      const views = await request.detailViews(region, kind);
+      const views = await request.detailViews(region, kind==="joint"?"arms":kind);
       if (!views) return;
       const [a, b] = await Promise.all(
-        views.map((png, i) =>
+        (kind==="hand"||kind==="joint"?views.slice(0,1):views).map((png, i) =>
           uploadComfyReferenceImage(
             baseUrl,
             apiKey,
@@ -1015,12 +1016,18 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
           ),
         ),
       );
-      Object.assign(detailNodes, nodes(key, a.name, question), nodes(key + 3, b.name, question));
+      Object.assign(detailNodes, nodes(key,a.name,question));
+      if(b)Object.assign(detailNodes,nodes(key+3,b.name,kind==="arms"?auditOverlap:question));
     };
     let close: Record<string, unknown> = {};
-    if (box || face) {
+    if (box || face || inspect) {
       try {
         await Promise.allSettled([
+          ...(inspect ? [
+            addViews(23,regions.arms,"arms",traceArms),
+            addViews(38,joint,"joint",checkJunction),
+            ...regions.hands.map((hand,i)=>addViews(29+i*3,hand,"hand",auditHand)),
+          ] : []),
           addViews(
             17,
             box,
@@ -1037,7 +1044,7 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
             11,
             face,
             "eyes",
-            "Inspect the eyes. Describe where the whites are visible in the irisOffset field before classifying. If pupils sit to one side in both eyes, report the direction of the side glance. Locate the dark iris within each eye relative to the corners. Report only JSON with boolean eyesVisible (false for shut or nearly shut eyelids, shadow or blur masking the pupils), and gaze: left (toward left edge of photo), right (toward right edge of photo), up, down, lens (unambiguous eye contact with viewer), or unknown. Smiling, facing forward and turning the head do not prove eye contact. A side glance is not lens.",
+            "Judge the line of sight independently of the head angle. Give the direction of iris displacement relative to the eyelids in irisOffset before classifying. Compare the exposed white above and below the iris. A visible iris beneath a lowered upper lid can indicate downward gaze. If pupils sit to one side in both eyes, report the direction of the side glance. Locate the dark iris within each eye relative to the corners. Report only JSON with boolean eyesVisible (false for shut or nearly shut eyelids, shadow or blur masking the pupils), and gaze: red (eyes aimed toward the red stripe), blue (eyes aimed toward the blue stripe), up, down, lens (unambiguous eye contact with viewer), or unknown. Smiling, facing forward and turning the head do not prove eye contact. A side glance is not lens.",
           ),
         ]);
         if (Object.keys(detailNodes).length) {
@@ -1047,6 +1054,21 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
         }
       } catch {
         /* A failed detail pass must never silently confirm a match. */
+      }
+    }
+    if(original){
+      review.metadata.anatomy=anatomy;
+      if(inspect){
+        const first=read(close,"25"),second=read(close,"28");
+        const hands=regions.hands.map((_,i)=>read(close,String(31+i*3)));
+        const junction=read(close,"40");
+        const report=assessLimbs(anatomy,regions,first,second,hands,junction,palms,request.inspectLimbs);
+        review.metadata.limbEvidence={first,second,hands,junction,joint,palms};
+        review.metadata.limbReview=report;
+        if(report.verdict==="defect"){
+          review.metadata.anatomyIssue=true;
+          review.qualityNotes.push(report.summary);
+        }
       }
     }
     if (target.gaze) {
@@ -1075,6 +1097,12 @@ export class ComfyVisionProvider implements ImageAnalysisProvider {
         };
       } else if (box) {
         evidence = verifyWalls(raw, opposite, left, right);
+        // A grip can mimic a second loop. A one-view claim through a hand
+        // remains on hold unless both full crops show the extra handle.
+        if(overlapsVessel(box,regions.hands) && evidence.verdict==="mismatch" &&
+          !(raw.leftLoop===true&&raw.rightLoop===true&&opposite.leftLoop===true&&opposite.rightLoop===true)){
+          evidence={verdict:"uncertain",note:"A hand overlaps the mug. Check the handle behind the grip."};
+        }
         if (!Object.keys(raw).length || !Object.keys(opposite).length)
           evidence.note = "Close-up unavailable. Check the mug manually.";
       }

@@ -1,4 +1,4 @@
-import { blocking, directions, singleMug } from "./direction";
+import { blocking, directions, singleMug, obliquePortrait, poseGuidance } from "./direction";
 import { libraryCategories, type LibraryCategory, type ReferenceImage } from "../db/repositories";
 import type { ComfyWorkflowSummary } from "../db/repositories";
 
@@ -43,6 +43,7 @@ export function referencePhoto(
   source: ComfyWorkflowSummary,
   frame: ReturnType<typeof frameFor>,
   withProp: boolean | LibraryCategory[] = false,
+  angled = false,
 ): ComfyWorkflowSummary {
   const { width, height } = frame;
   const node = (class_type: string, inputs: Record<string, unknown>) => ({ class_type, inputs });
@@ -62,7 +63,7 @@ export function referencePhoto(
     ...source,
     id: !categories.length ? "vas_flux2_klein_reference_v1" : categories.join() === "prop" ? "vas_flux2_klein_prop_v1" : "vas_flux2_klein_library_v1",
     name: "FLUX.2 Klein 9B · Reference portrait",
-    version: 1,
+    version: 2,
     identity_method: "reference_latent",
     base_model_family: "flux2",
     workflow_sha256: null,
@@ -86,7 +87,7 @@ export function referencePhoto(
       6: node("ImageScaleToTotalPixels", {
         image: ["4", 0],
         upscale_method: "area",
-        megapixels: 1,
+        megapixels: angled ? 1.35 : 1,
         resolution_steps: 16,
       }),
       7: node("VAEEncode", { pixels: ["6", 0], vae: ["3", 0] }),
@@ -132,14 +133,17 @@ export function photoPrompt(recipe: unknown, direction: string, fallback: string
       scene + " " + variation,
     );
   return [
-    "A single candid photograph of the exact adult in image 1. Preserve face proportions, eye shape, brows, jaw, hairline, skin markings and age.",
+    "A single candid photograph of the same adult as image 1. Keep the exact eyebrow arch, eye spacing, cheekbones, lip shape, hairline, age, skin markings and haircut.",
+    obliquePortrait(recipe,variation) && "Rotate the same head in three dimensions. Preserve nose projection, the brow-to-chin proportions and jaw contour in perspective. Keep the near eye sharp and hair clear of the cheek.",
+
     blocking(targets),
     scene,
     variation,
+    poseGuidance(scene+" "+variation,mug),
     ...instructions,
     singleMug(mug) && !targets.handleSide && "Exactly one loop on the cup, with an uninterrupted opposite wall.",
     items.some(e=>e.category==="location") && "Keep the camera on the same side of the room or landscape as the setting reference. Keep fixed landmarks on their original sides, sightlines and scale.",
-    items.length && "One continuous viewpoint. Align feet and objects with their supporting surfaces. Show weight, contact shadows and natural occlusion. Two arms only, each with one continuous sleeve from shoulder to wrist.",
+    items.length && "One continuous viewpoint. Align feet and objects with their supporting surfaces. Show weight, contact shadows and natural occlusion.",
     !items.some(r=>r.category==="wardrobe") && !dressed && wardrobe && "Clothing: " + wardrobe + ".",
     direction,
     "Keep the light uneven where it naturally falls. Preserve ordinary skin, stray hairs and fabric creases. Keep subtle asymmetry around the eyes and mouth. Use the reference face throughout. Full bleed, no lettering.",

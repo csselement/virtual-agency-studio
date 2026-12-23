@@ -238,6 +238,18 @@ export function Booking({ data, navigate }: View) {
     const description = overrides[category + "Description"] ?? item?.item?.details ?? "";
     return { category, items, choice, automatic, selectedId, item, description };
   });
+  // Reserve one image for the portrait. Never discard an explicit library choice.
+  const cloud = engine === "ComfyUI Cloud · Live";
+  if (cloud && selections.every((s) => s.selectedId)) {
+    const optional = (["accessory", "wardrobe", "location", "prop"] as const)
+      .map((category) => selections.find((s) => s.category === category && s.automatic))
+      .find(Boolean);
+    if (optional) {
+      optional.automatic = undefined;
+      optional.item = undefined;
+      optional.selectedId = "";
+    }
+  }
   const library: Record<string, string> = {};
   for (const { category, selectedId, description } of selections)
     if (selectedId) {
@@ -512,6 +524,12 @@ export function Booking({ data, navigate }: View) {
         {showLibrary && (
           <article className="va-panel va-padding shoot-library">
             <h2>Personal library</h2>
+            {cloud && selections.every((s) => s.selectedId) && (
+              <p role="status" className="va-note">
+                Five images including the portrait. FLUX.2 Klein supports up to four references.
+                Set one item to None for a more reliable match.
+              </p>
+            )}
             <fieldset className="va-fields" disabled={locked} onChange={invalidate}>
               {selections
                 .filter((s) => s.items.length || s.selectedId)

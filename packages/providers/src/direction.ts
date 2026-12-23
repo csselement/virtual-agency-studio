@@ -32,7 +32,7 @@ export function normalizeGeometry(data: Reading): Reading {
     ...data,
     count: alias(["count", "mugCount", "drinkingMugCount", "propCount", "cupCount"]),
     propBox: alias(["propBox", "mugBox", "drinkingMugPropBox", "drinkingMugBox", "mugPropBox", "cupBox"]),
-    gaze: data.eyesVisible === false ? "unknown" : data.gaze,
+    gaze: data.eyesVisible === false ? "unknown" : data.gaze==="red"?"left":data.gaze==="blue"?"right":data.gaze,
   };
 }
 function position(box: unknown) {

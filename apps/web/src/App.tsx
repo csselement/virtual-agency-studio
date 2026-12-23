@@ -360,11 +360,13 @@ interface PromptRecipe {
   created_at?: string;
 }
 
+type AnatomyDetail = {box:number[];verdict:string;note:string};
 interface AssetAnalysis {
   raw?: {visualQa?:{metadata?:{
     checks?:Record<string,{verdict:string;note:string}>;
     directionChecks?:Record<string,{expected:string;observed:string;verdict:string}>;
     handleEvidence?:{box?:number[]};
+    limbReview?:{verdict:string;summary:string;arms:AnatomyDetail;hands:AnatomyDetail[]};
   }}};
   id: string;
   provider: string;

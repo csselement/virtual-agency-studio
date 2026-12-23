@@ -44,3 +44,16 @@ export async function evaluateIdentity(
     };
   }
 }
+
+export async function detectPalms(url:string,candidate:string){
+  try {
+    const response=await fetch(new URL("/palms",url),{
+      method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({candidateBase64:readFileSync(candidate).toString("base64")}),
+      signal:AbortSignal.timeout(12000)
+    });
+    if(!response.ok)return;
+    const data=await response.json() as {palms?:unknown};
+    return Array.isArray(data.palms)?data.palms.slice(0,6):undefined;
+  } catch {return undefined;}
+}

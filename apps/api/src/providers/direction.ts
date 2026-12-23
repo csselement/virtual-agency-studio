@@ -32,14 +32,46 @@ export function directions(recipe: unknown, prop?: string, variation = ""): Dire
     handleSide: singleMug(prop) ? (side(s.handleSide) ?? side(handle)) : undefined,
   };
 }
+export function obliquePortrait(recipe: unknown, variation = "") {
+  const r = recipe as { blocks?: { scene?: string } };
+  const target = directions(recipe, undefined, variation);
+  return (
+    (!!target.gaze && target.gaze !== "lens") ||
+    /\b(profile|side[ -]on|three[ -]quarter|over (?:one|her|the) shoulder|overhead|high angle|low angle|chin (?:raised|down|up)|tilted (?:back|head)|looking back)\b/i.test(
+      (r?.blocks?.scene ?? "") + " " + variation,
+    )
+  );
+}
+export function poseGuidance(scene: string, prop?: string) {
+  const movement =
+    /\b(arms?|wrists?|elbows?|hands?|fingers?|thumbs?|forearms?|carry\w*|reach\w*|brac\w*|grip\w*|hold\w*|rest\w*|lift\w*|fold\w*|cross\w*|cupp\w*|pour\w*)\b/i;
+  const crossing =
+    /\b(?:cross(?:ed|es|ing)?|overlap(?:s|ping|ped)?|fold(?:s|ed|ing)?)\s+(?:(?:the|both|her|his|their|one)\s+)?(?:forearms?|arms?|wrists?|hands?)\b|\b(?:forearms?|arms?|wrists?|hands?)\s+(?:cross(?:ed|es|ing)?|overlap(?:s|ping|ped)?|folded)\b/i;
+  const grip =
+    /\b(grasp\w*|grip\w*|hold\w*|clutch\w*|lift(?:s|ing)? (?:a|the|her) (?:cup|mug)|pour\w*|cupp\w*|carry\w*|wrap\w* around|pinch\w*)\b/i;
+  return [
+    movement.test(scene) &&
+      "Two arms, each with a continuous line from shoulder through elbow to wrist and hand. Each hand performs one action.",
+    crossing.test(scene) &&
+      "At a crossing one forearm passes clearly in front of the other. Separate the wrists in depth with a contact shadow and distinct fabric folds.",
+    grip.test(scene) &&
+      "Thumb opposes fingers around the grip. Far fingers disappear behind the object.",
+    singleMug(prop) &&
+      /\b(handle|sip\w*|mug|cup)\b/i.test(scene) &&
+      grip.test(scene) &&
+      "Leave the ceramic rim and handle rigid where fingers touch them.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 export function blocking(d: Direction) {
   const gaze = {
-    lens: "Her face points squarely toward the viewer. Her open eyes look directly into the camera lens with both irises centered.",
-    left: "Her head turns slightly left and both eyes track something beyond the left edge of the photograph.",
+    lens: "Her pupils focus together on the camera lens. Clear eye contact with the viewer even if her shoulders turn.",
+    left: "Her eyes follow one point beyond the left edge of the photograph at eye height. Irises displaced toward picture left.",
     right:
-      "Her head turns slightly right and both eyes track something beyond the right edge of the photograph.",
-    down: "Both eyes are visible from the front, pupils lowered toward the work, chin only slightly dipped.",
-    up: "Her chin lifts slightly and her pupils look upward above the camera.",
+      "Her eyes follow one point beyond the right edge of the photograph at eye height. Irises displaced toward picture right.",
+    down: "Her attention rests on the action below her chin. Irises lowered under partly open eyelids, focused at working distance.",
+    up: "Her chin rises toward the target. Her eyes look slightly higher than her head, with relaxed lids just covering the tops of the irises.",
   };
   return [
     d.subjectSide && `Compose her face in the ${d.subjectSide} third of the picture.`,
@@ -146,4 +178,24 @@ export async function edgeCrops(path: string, box: Box) {
     }),
   );
   return [edges[1], edges[0]] as const;
+}
+
+// Fixed edge markers make left and right observable without leaking a
+// requested direction. Apply after reflection, only to temporary QA crops.
+export async function gazeCrops(path: string, box: Box) {
+  const pair = await detailCrops(path, box, 0.06);
+  if (!pair) return;
+  const marked = await Promise.all(
+    pair.map(async (view) => {
+      const red = await sharp(view)
+        .extend({ top: 0, bottom: 0, left: 44, right: 0, background: "#ff0000" })
+        .png()
+        .toBuffer();
+      return sharp(red)
+        .extend({ top: 0, bottom: 0, left: 0, right: 44, background: "#0000ff" })
+        .png()
+        .toBuffer();
+    }),
+  );
+  return [marked[0], marked[1]] as const;
 }

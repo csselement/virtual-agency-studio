@@ -113,6 +113,38 @@ export function Review({ data, navigate }: View) {
   );
 }
 
+function DetailCrop({
+  src,
+  box,
+  frame,
+  label,
+  pad = 35,
+}: {
+  src: string;
+  box: number[];
+  frame: { width: number; height: number };
+  label: string;
+  pad?: number;
+}) {
+  const x = Math.max(box[0] - pad, 0),
+    y = Math.max(box[1] - pad, 0);
+  const width = Math.min(1000, box[2] + pad) - x,
+    height = Math.min(1000, box[3] + pad) - y;
+  return (
+    <svg
+      role="img"
+      aria-label={label}
+      viewBox={[
+        (x * frame.width) / 1000,
+        (y * frame.height) / 1000,
+        (width * frame.width) / 1000,
+        (height * frame.height) / 1000,
+      ].join(" ")}
+    >
+      <image href={src} width={frame.width} height={frame.height} />
+    </svg>
+  );
+}
 function Decision({ p, data, navigate, back }: View & { p: Packet; back: string }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -177,6 +209,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
       ? undefined
       : a?.latestAnalysis;
   const evidence = analysis?.raw?.visualQa?.metadata;
+  const anatomy = evidence?.limbReview;
   const directions = Object.entries(evidence?.directionChecks ?? {});
   const directionLabel: Record<string, string> = {
     subjectSide: "Position",
@@ -195,6 +228,8 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
     !!check?.error ||
     a?.identity_gate_status === "review_unavailable" ||
     analysis?.recommended_action === "retry_check";
+  const workflow = a?.generation_manifest?.workflow as { id?: string } | undefined;
+  const klein = /^vas_flux2_klein_(reference|library|prop)_v1$/.test(workflow?.id ?? "");
   const frame = a?.generation_manifest?.frame as { width: number; height: number } | undefined;
   const reconsider =
     failedMatch ||
@@ -238,7 +273,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           <div className={!d && reference ? "va-preview va-compare" : "va-preview"}>
             <a href={shot(a.id)} target="_blank" rel="noreferrer">
               <img src={shot(a.id)} alt={p.previewAlt} />
-              {!d && <small>Take{frame ? ` · ${frame.width} × ${frame.height}` : ""}</small>}
+              {!d && <small>{klein ? "FLUX.2 Klein 9B" : "Take"}{frame ? ` · ${frame.width} × ${frame.height}` : ""}</small>}
             </a>
             {!d && reference && (
               <a href={reference} target="_blank" rel="noreferrer">
@@ -289,6 +324,44 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                 </>
               )}
             </div>
+            {anatomy && (
+              <details className="anatomy-detail" key={analysis?.id}>
+                <summary>
+                  <span>Arms &amp; hands</span>
+                  <small data-state={anatomy.verdict}>
+                    {anatomy.verdict === "clear"
+                      ? "No issue found"
+                      : anatomy.verdict === "defect"
+                        ? "Possible defect"
+                        : "Check manually"}
+                  </small>
+                </summary>
+                <div className="anatomy-views">
+                  {[anatomy.arms, ...anatomy.hands].map((part, i) => {
+                    const label = i ? "Hand " + i : "Arm position";
+                    return (
+                      <figure key={label}>
+                        {frame && (
+                          <a href={shot(a.id)} target="_blank" rel="noreferrer">
+                            <DetailCrop
+                              label={label}
+                              src={shot(a.id)}
+                              pad={i ? 60 : 30}
+                              box={part.box}
+                              frame={frame}
+                            />
+                          </a>
+                        )}
+                        <figcaption>
+                          <strong data-state={part.verdict}>{label}</strong> {part.note}
+                        </figcaption>
+                      </figure>
+                    );
+                  })}
+                </div>
+                {!anatomy.hands.length && <small>Hands could not be isolated.</small>}
+              </details>
+            )}
             {!!directions.length && (
               <table className="shot-direction" aria-label="Framing and gaze">
                 <thead>
@@ -339,18 +412,12 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                             crop?.length === 4 &&
                             frame?.width &&
                             frame.height ? (
-                              <svg
-                                role="img"
-                                aria-label="Prop in this take"
-                                viewBox={[
-                                  ((crop[0] - 35) * frame.width) / 1000,
-                                  ((crop[1] - 35) * frame.height) / 1000,
-                                  ((crop[2] - crop[0] + 70) * frame.width) / 1000,
-                                  ((crop[3] - crop[1] + 70) * frame.height) / 1000,
-                                ].join(" ")}
-                              >
-                                <image href={shot(a.id)} width={frame.width} height={frame.height} />
-                              </svg>
+                              <DetailCrop
+                                label="Prop in this take"
+                                src={shot(a.id)}
+                                box={crop}
+                                frame={frame}
+                              />
                             ) : (
                               <img src={shot(a.id)} alt="Open full take" loading="lazy" />
                             )}

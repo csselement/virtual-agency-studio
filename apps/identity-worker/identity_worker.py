@@ -8,6 +8,8 @@ import hashlib
 from threading import Lock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from palms import PalmCounter, MODEL, DIGEST
+
 import cv2
 import numpy as np
 
@@ -19,6 +21,12 @@ SFACE_MODEL = os.environ.get("SFACE_MODEL", "./data/models/face_recognition_sfac
 detector = cv2.FaceDetectorYN.create(YUNET_MODEL, "", (320, 320), 0.9, 0.3, 5000)
 recognizer = cv2.FaceRecognizerSF.create(SFACE_MODEL, "")
 model_lock = Lock()
+palm_lock = Lock()
+try:
+    palms = PalmCounter(os.environ.get("PALM_MODEL", os.path.join(os.path.dirname(YUNET_MODEL), MODEL)))
+except (OSError, ValueError, cv2.error):
+    # Missing optional weights must not affect the face comparison endpoint.
+    palms = None
 
 
 def sha256(path):
@@ -77,10 +85,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             self.send_json(404, {"error": "Not found"})
             return
-        self.send_json(200, {"ok": True, "model": "opencv-yunet-sface", "models": MODEL_INFO})
+        self.send_json(200, {"ok": True, "palmDetector": palms is not None, "model": "opencv-yunet-sface", "models": MODEL_INFO})
 
     def do_POST(self):
-        if self.path != "/compare":
+        if self.path not in ("/compare", "/palms"):
             self.send_json(404, {"error": "Not found"})
             return
         try:
@@ -88,6 +96,15 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 50_000_000:
                 raise ValueError("Invalid request size")
             payload = json.loads(self.rfile.read(length))
+            if self.path == "/palms":
+                if palms is None:
+                    self.send_json(503, {"error": "Palm detector unavailable"})
+                    return
+                image = decode_image(payload["candidateBase64"])
+                with palm_lock:
+                    hits = palms.detect(image)
+                self.send_json(200, {"palms": hits, "sha256": DIGEST})
+                return
             reference = decode_image(payload["referenceBase64"])
             candidate = decode_image(payload["candidateBase64"])
             with model_lock:
