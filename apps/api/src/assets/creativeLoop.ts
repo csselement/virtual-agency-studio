@@ -1,3 +1,5 @@
+import { directions,singleMug,detailCrops,edgeCrops,mugOrientation } from "../providers/direction";
+import type { Direction } from "@virtual-agency/providers";
 import sharp from "sharp";
 import { eligibleForPost } from "./approval";
 import { existsSync, readFileSync } from "node:fs";
@@ -415,6 +417,11 @@ export async function generateImageFromPromptRecipe(
   const seed = Number.isInteger(routingInput.seed) ? Number(routingInput.seed) : Math.floor(Math.random() * 1_000_000_000);
   const capture = photographyProfile?.capture;
   const direction = [photographyProfile?.positivePrompt, capture?.focusBehavior, capture?.lightingStyle, capture?.colorIntent].filter(Boolean).join(" ");
+  const prop=continuity.find(e=>e.category==="prop");
+  const shotDirection=nativeReference && !recipe.experience_scene_id ? directions(recipe.recipe,prop?.description,promptSuffix) : undefined;
+  const propRef=referenceImages.find(r=>r.id===prop?.id);
+  const oriented=propRef && prop && shotDirection?.handleSide ?
+    await mugOrientation(propRef.path,prop.description,shotDirection.handleSide).catch(()=>undefined):undefined;
   const generationManifest = {
     frame: nativeReference ? frame : null,
     previewOnly: !identityPack || identityPack.status !== "active",
@@ -423,6 +430,8 @@ export async function generateImageFromPromptRecipe(
     identityPackVersion: identityPack?.version ?? null,
     enforcementMode,
     faceThreshold: identityPack?.face_threshold ?? null,
+    direction:shotDirection,
+    propConditioning:oriented?{source:prop?.id,orientation:oriented.current,transform:"horizontal_flip",sha256:createHash("sha256").update(oriented.pixels).digest("hex")}:undefined,
     continuity,
     prop:continuity.find(e=>e.category==="prop"),
     referenceImages: inputs.map(({id,sha256,role}) => ({ id,sha256,role })),
@@ -479,7 +488,10 @@ export async function generateImageFromPromptRecipe(
       ? `http://${publicApiHost}:${config.port}/api/characters/${recipe.character_id}/reference-images/${identityReferenceImage.id}/file`
       : undefined,
     referenceImageIds: referenceImages.map((image) => image.id),
-    referenceImages,
+    // Keep ephemeral conditioning bytes out of job records. The original
+    // reference and its hash remain the basis for every verification.
+    referenceImages:referenceImages.map(ref=>oriented && ref===propRef ?
+      {...ref,originalName:ref.id+"-oriented.png",mimeType:"image/png",conditioning:()=>oriented.pixels}:ref),
     seed,
     generationManifest
   };
@@ -701,7 +713,7 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
   }
   const mock = asset.provider === "mock-image-generation" && provider.name === "mock-image-analysis";
   const pack = asset.identity_pack_id ? getIdentityPack(db, asset.identity_pack_id) : undefined;
-  const manifest = asset.generation_manifest as {continuity?:Continuity[];previewOnly?:boolean;faceThreshold?:number;prop?:{id:string;description:string};referenceImages?: {id:string;sha256?:string}[];frame?: {width:number;height:number}};
+  const manifest = asset.generation_manifest as {direction?:Direction;continuity?:Continuity[];previewOnly?:boolean;faceThreshold?:number;prop?:{id:string;description:string};referenceImages?: {id:string;sha256?:string}[];frame?: {width:number;height:number}};
   const library=manifest?.continuity?.some(e=>e.category!=="prop") ? manifest.continuity : [];
   const source = manifest?.referenceImages?.[0];
   const references = asset.character_id ? listReferenceImages(db, asset.character_id) : [];
@@ -710,9 +722,11 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
     : pack?.references?.find(r => r.status === "approved" && r.role === "face_primary" && r.is_primary === 1);
   const run = runService.createRun({ characterId: asset.character_id, type: "image_analysis", title: "Image Analysis" });
   runService.updateRunStatus(run.id, "running");
+  const target=manifest?.direction??directions({},manifest?.prop?.description);
   const request = {
-    checkSingleHandle: /\b(?:one|single|1)\s+(?:[\w-]+\s+){0,3}handle\b/i.test(manifest?.prop?.description ?? "") &&
-      /\b(mug|cup)\b/i.test(manifest?.prop?.description ?? ""),
+    checkSingleHandle: singleMug(manifest?.prop?.description),
+    direction:target,requiredHandleSide:target.handleSide,
+    propLabel:manifest?.continuity?.find(e=>e.category==="prop")?.name,
     assetId, imagePath: asset.file_path ? join(config.dataDir,asset.file_path) : undefined,
     prompt: library.length ? library.reduce((text,e)=>text.replace(e.description,"[see "+e.category+" panel]"),asset.original_prompt ?? "") :
       manifest?.prop ? asset.original_prompt?.replace(manifest.prop.description,"[see right panel]") : asset.original_prompt ?? undefined
@@ -727,8 +741,10 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
         ? evaluateIdentity(config.identityEvaluatorUrl,join(config.dataDir,face.file_path),request.imagePath) : null,
       (async () => {
         if (!mock && provider.name === "mock-image-analysis") throw Error("A live reviewer is required for real images.");
-        const reversedPng = request.checkSingleHandle && request.imagePath && provider.name==="comfy-qwen3-vl"
+        const reversedPng = (request.checkSingleHandle || Object.values(target).some(Boolean)) && request.imagePath && provider.name==="comfy-qwen3-vl"
           ? await sharp(request.imagePath).rotate().flop().png().toBuffer() : undefined;
+        const detailViews=request.imagePath ? (box:import("@virtual-agency/providers").Box,kind:"vessel"|"eyes"|"edges")=>
+          kind==="edges"?edgeCrops(request.imagePath!,box):detailCrops(request.imagePath!,box,kind==="eyes"?0.025:0.35) : undefined;
         if (library.length && request.imagePath) {
           const paths=library.map((entry,i)=>{
             const expected=manifest.referenceImages?.[i+1];
@@ -738,8 +754,7 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
             return join(config.dataDir,ref.file_path);
           });
           return provider.analyzeImage({...request,reversedPng,comparisonPng:await libraryComparison(request.imagePath,paths),
-            categories:library.map(e=>e.category),
-            requiredHandleSide:manifest.prop?.description.match(/\bhandle (?:on |to )?(?:the )?(right|left)\b/i)?.[1]?.toLowerCase() as "right"|"left"|undefined});
+            categories:library.map(e=>e.category),detailViews});
         }
         if (manifest?.prop && request.imagePath) {
           const expected = manifest.referenceImages?.[1];
@@ -747,11 +762,9 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
             r.status!=="rejected" && r.sha256 && r.sha256===expected.sha256);
           if (!prop || provider.name!=="comfy-qwen3-vl") throw Error("Object comparison unavailable.");
           const comparisonPng = await objectComparison(request.imagePath,join(config.dataDir,prop.file_path));
-          const side = manifest.prop.description.match(/\bhandle (?:on |to )?(?:the )?(right|left)\b/i)?.[1]?.toLowerCase();
-          const requiredHandleSide = side === "right" || side === "left" ? side : undefined;
-          return provider.analyzeImage({...request,reversedPng,comparisonPng,requiredHandleSide});
+          return provider.analyzeImage({...request,reversedPng,comparisonPng,detailViews});
         }
-        return provider.analyzeImage(request);
+        return provider.analyzeImage({...request,reversedPng,detailViews});
       })().then(result=>({result,error:null})).catch((e:unknown)=>({result:null,error:e instanceof Error ? e.message : "Review failed"})),
       !mock && request.imagePath ? sharp(request.imagePath).metadata().then(({width,height})=>({width,height})).catch(()=>null) : null
     ]);
@@ -773,6 +786,8 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
     const qualityIssues = [...(result?.qualityNotes ?? [])];
     const checks = result?.metadata.checks as Record<string,{verdict:string;note:string}>|undefined;
     const verdicts=library.map(e=>checks?.[e.category]?.verdict ?? "uncertain");
+    const directionChecks=result?.metadata.directionChecks as Record<string,{verdict:string}>|undefined;
+    const directionVerdicts=Object.keys(target).filter(k=>target[k as keyof Direction]).map(k=>directionChecks?.[k]?.verdict??"uncertain");
     const object = !library.length && manifest?.prop ? (result?.metadata.objectComparison === true ? result.metadata.objectMatch ?? "uncertain" : "uncertain") : null;
     const side = result?.metadata.handleSide;
     const sideNote = result?.metadata.requiredHandleSide && side ? ` · Handle ${side}` : "";
@@ -780,7 +795,7 @@ export async function analyzeImageAsset(db: AppDatabase, config: ApiConfig, runS
     if (object && object !== "match") qualityIssues.push(objectNote);
     if (wrongSize) qualityIssues.push("Output dimensions could not be verified against the requested frame.");
     const gate = faceFailed ? "failed_face" : !available ? "review_unavailable" :
-      wrongSize || verdicts.includes("mismatch") || object === "mismatch" || quality < 75 || story < 70 ? "failed_quality" : verified && !verdicts.includes("uncertain") && object !== "uncertain" ? "passed" : "needs_human_review";
+      wrongSize || result?.metadata.anatomyIssue===true || directionVerdicts.includes("mismatch") || verdicts.includes("mismatch") || object === "mismatch" || quality < 75 || story < 70 ? "failed_quality" : verified && !directionVerdicts.includes("uncertain") && !verdicts.includes("uncertain") && object !== "uncertain" ? "passed" : "needs_human_review";
     const identityMatch = mock ? "strong" : faceFailed ? "failed" : verified ? "verified" : similarity == null ? "unavailable" : threshold != null ? "within_threshold" : "uncalibrated";
     const identityNotes = mock ? "Simulated check" : comparison?.faceCount != null && comparison.faceCount !== 1
       ? `Detected ${comparison.faceCount} faces. One is required.` : similarity == null ? "Face comparison unavailable."

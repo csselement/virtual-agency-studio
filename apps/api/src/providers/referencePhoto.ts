@@ -1,3 +1,4 @@
+import { blocking, directions, singleMug } from "./direction";
 import { libraryCategories, type LibraryCategory, type ReferenceImage } from "../db/repositories";
 import type { ComfyWorkflowSummary } from "../db/repositories";
 
@@ -124,18 +125,21 @@ export function photoPrompt(recipe: unknown, direction: string, fallback: string
   if (!blocks?.scene || typeof blocks.scene !== "string") return fallback;
   const wardrobe = blocks.appearance?.match(/^Style language:\s*(.+?)(?:\.\s|$)/im)?.[1];
   const scene = blocks.scene.split(/\n(?:A concise process-aware caption|\d+ image prompt)/i)[0];
+  const mug=items.find(e=>e.category==="prop")?.description;
+  const targets=directions(recipe,mug,variation);
   const dressed =
     /\b(wear(?:s|ing)?|dressed|wardrobe|outfit|shirt|overshirt|sweatshirt|crew neck|apron|sweater|coat|jacket|dress|jeans|t-shirt|blouse|suit|sleeves|hoodie|uniform)\b/i.test(
       scene + " " + variation,
     );
   return [
-    "A candid photograph with a single subject. The exact adult in image 1 appears once. Keep other people outside the frame. Keep the relative spacing and shapes of eyes, brows, nose, lips and jaw, the hairline, haircut, age and skin markings. Let the expression and head angle change naturally with the action.",
-    ...instructions,
-    items.some(e=>e.category==="prop" && /\b(mug|cup)\b/i.test(e.description) && /\b(one|single)\s+(?:[\w-]+\s+){0,3}handle\b/i.test(e.description)) &&
-      "The cup has exactly one loop on one side. Its opposite wall is smooth and uninterrupted.",
-    items.length && "One continuous photograph. Adapt scale, folds, perspective and lighting to the action. Retain distinct material details and the layout of the place.",
+    "A single candid photograph of the exact adult in image 1. Preserve face proportions, eye shape, brows, jaw, hairline, skin markings and age.",
+    blocking(targets),
     scene,
     variation,
+    ...instructions,
+    singleMug(mug) && !targets.handleSide && "Exactly one loop on the cup, with an uninterrupted opposite wall.",
+    items.some(e=>e.category==="location") && "Keep the camera on the same side of the room or landscape as the setting reference. Keep fixed landmarks on their original sides, sightlines and scale.",
+    items.length && "One continuous viewpoint. Align feet and objects with their supporting surfaces. Show weight, contact shadows and natural occlusion. Two arms only, each with one continuous sleeve from shoulder to wrist.",
     !items.some(r=>r.category==="wardrobe") && !dressed && wardrobe && "Clothing: " + wardrobe + ".",
     direction,
     "Keep the light uneven where it naturally falls. Preserve ordinary skin, stray hairs and fabric creases. Keep subtle asymmetry around the eyes and mouth. Use the reference face throughout. Full bleed, no lettering.",

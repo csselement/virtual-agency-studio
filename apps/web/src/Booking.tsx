@@ -244,10 +244,26 @@ export function Booking({ data, navigate }: View) {
       library[category + "Id"] = selectedId;
       library[category + "Description"] = description;
     }
+  const prop = selections.find((s) => s.category === "prop" && s.item);
+  const hasHandle =
+    !!prop &&
+    /\b(mug|cup)\b/i.test(prop.description) &&
+    /\b(?:one|single|1)[ -]+(?:[\w-]+\s+){0,3}handle(?:d)?\b/i.test(prop.description);
+  const framing = [
+    ["gaze", "Gaze"],
+    ["subjectSide", "Face position"],
+    ...(prop ? [["propSide", "Prop position"]] : []),
+    ...(hasHandle ? [["handleSide", "Handle"]] : []),
+  ];
+  for (const [key] of framing) if (overrides[key]) library[key] = overrides[key];
   function choose(category: Category, value: string, description?: string) {
     setChoices((prev) => ({ ...prev, [category]: value }));
     setOverrides((prev) => {
       const next = { ...prev };
+      if (category === "prop" && description === undefined) {
+        delete next.propSide;
+        delete next.handleSide;
+      }
       if (description === undefined) delete next[category + "Description"];
       else next[category + "Description"] = description;
       return next;
@@ -442,6 +458,35 @@ export function Booking({ data, navigate }: View) {
               </label>
             </div>
             {selected && <small className="shoot-camera">{selected.description}</small>}
+            {!life && !board.simulation && (
+              <details className="scene-direction">
+                <summary>
+                  Framing &amp; gaze{framing.some(([key]) => overrides[key]) && <small> · Custom</small>}
+                </summary>
+                <div className="va-pair">
+                  {framing.map(([key, label]) => (
+                    <label key={key}>
+                      {label}
+                      <select
+                        value={overrides[key] ?? ""}
+                        onChange={(e) => setOverrides({ ...overrides, [key]: e.target.value })}
+                      >
+                        <option value="">From scene</option>
+                        {key === "gaze" && <option value="lens">Into lens</option>}
+                        <option value="left">Frame left</option>
+                        <option value="right">Frame right</option>
+                        {key === "gaze" && (
+                          <>
+                            <option value="down">Down</option>
+                            <option value="up">Up</option>
+                          </>
+                        )}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </details>
+            )}
             <details>
               <summary>Creative direction</summary>
               <label>
@@ -459,7 +504,7 @@ export function Booking({ data, navigate }: View) {
           )}
           {setup && (
             <details>
-              <summary>Generated prompt</summary>
+              <summary>Creative brief</summary>
               <p>{setup.final_prompt}</p>
             </details>
           )}

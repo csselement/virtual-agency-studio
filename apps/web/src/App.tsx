@@ -361,7 +361,11 @@ interface PromptRecipe {
 }
 
 interface AssetAnalysis {
-  raw?: {visualQa?:{metadata?:{checks?:Record<string,{verdict:string;note:string}>}}};
+  raw?: {visualQa?:{metadata?:{
+    checks?:Record<string,{verdict:string;note:string}>;
+    directionChecks?:Record<string,{expected:string;observed:string;verdict:string}>;
+    handleEvidence?:{box?:number[]};
+  }}};
   id: string;
   provider: string;
   summary?: string | null;

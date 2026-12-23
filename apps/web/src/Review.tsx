@@ -176,6 +176,17 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
     checking || check?.error || a?.identity_gate_status === "review_unavailable"
       ? undefined
       : a?.latestAnalysis;
+  const evidence = analysis?.raw?.visualQa?.metadata;
+  const directions = Object.entries(evidence?.directionChecks ?? {});
+  const directionLabel: Record<string, string> = {
+    subjectSide: "Position",
+    gaze: "Gaze",
+    propSide: "Prop",
+    handleSide: "Handle",
+  };
+  const directionValue = (value: string) =>
+    value === "lens" ? "Into lens" : value === "unknown" ? "Unclear" : value;
+  const crop = evidence?.handleEvidence?.box;
   const blocked = d ? blockedShot(d, board) : "";
   const brief = board.briefs.find((b) => b.id === d?.content_brief_id && b.character_id === d.character_id);
   const identityHold = !a?.eligibleForPost;
@@ -252,7 +263,9 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                       : failedMatch
                         ? "Face check failed"
                         : a.identity_gate_status === "failed_quality"
-                          ? "Quality check failed"
+                          ? directions.some(([, check]) => check.verdict === "mismatch")
+                            ? "Direction mismatch"
+                            : "Quality check failed"
                           : identityHold
                             ? analysis.identity_match === "within_threshold"
                               ? "Face matched · Preview only"
@@ -276,42 +289,82 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                 </>
               )}
             </div>
+            {!!directions.length && (
+              <table className="shot-direction" aria-label="Framing and gaze">
+                <thead>
+                  <tr>
+                    <th>Direction</th>
+                    <th>Requested</th>
+                    <th>Observed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {directions.map(([key, c]) => (
+                    <tr key={key}>
+                      <th scope="row">{directionLabel[key] ?? key}</th>
+                      <td>{directionValue(c.expected)}</td>
+                      <td data-verdict={c.verdict}>
+                        <span aria-label={c.verdict}>
+                          {c.verdict === "match" ? "✓" : c.verdict === "mismatch" ? "≠" : "?"}
+                        </span>{" "}
+                        {directionValue(c.observed)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             {library?.length ? (
               <div className="shot-references">
                 {library.map((entry) => {
-                  const check = analysis?.raw?.visualQa?.metadata?.checks?.[entry.category];
+                  const check = evidence?.checks?.[entry.category];
+                  const itemUrl =
+                    apiBaseUrl() +
+                    "/api/characters/" +
+                    p.talentId +
+                    "/reference-images/" +
+                    entry.id +
+                    "/file";
                   return (
                     <details key={entry.category}>
                       <summary>
-                        <img
-                          src={
-                            apiBaseUrl() +
-                            "/api/characters/" +
-                            p.talentId +
-                            "/reference-images/" +
-                            entry.id +
-                            "/file"
-                          }
-                          alt=""
-                        />
+                        <img src={itemUrl} alt="" />
                         <span>{entry.name}</span>
                         {check && <small data-verdict={check.verdict}>{check.verdict}</small>}
                       </summary>
+                      <div className="prop-detail">
+                        <figure>
+                          <a href={shot(a.id)} target="_blank" rel="noreferrer">
+                            {entry.category === "prop" &&
+                            crop?.length === 4 &&
+                            frame?.width &&
+                            frame.height ? (
+                              <svg
+                                role="img"
+                                aria-label="Prop in this take"
+                                viewBox={[
+                                  ((crop[0] - 35) * frame.width) / 1000,
+                                  ((crop[1] - 35) * frame.height) / 1000,
+                                  ((crop[2] - crop[0] + 70) * frame.width) / 1000,
+                                  ((crop[3] - crop[1] + 70) * frame.height) / 1000,
+                                ].join(" ")}
+                              >
+                                <image href={shot(a.id)} width={frame.width} height={frame.height} />
+                              </svg>
+                            ) : (
+                              <img src={shot(a.id)} alt="Open full take" loading="lazy" />
+                            )}
+                          </a>
+                          <figcaption>Take</figcaption>
+                        </figure>
+                        <figure>
+                          <a href={itemUrl} target="_blank" rel="noreferrer">
+                            <img src={itemUrl} alt={entry.name} />
+                          </a>
+                          <figcaption>Reference</figcaption>
+                        </figure>
+                      </div>
                       <p>{check?.note || entry.description}</p>
-                      <a
-                        href={
-                          apiBaseUrl() +
-                          "/api/characters/" +
-                          p.talentId +
-                          "/reference-images/" +
-                          entry.id +
-                          "/file"
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open reference
-                      </a>
                     </details>
                   );
                 })}

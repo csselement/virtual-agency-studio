@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 
+import {anatomyIssue,corroborateGaze,directionChecks,normalizeGeometry,propBox,validBox,type Direction,type Box} from "./direction.js";
+export type {Direction,Box} from "./direction.js";
 export type ProviderJobStatus = "queued" | "submitted" | "completed" | "failed";
 
 export interface GenerateImageRequest {
@@ -13,6 +15,7 @@ export interface GenerateImageRequest {
   referenceImages?: Array<{
     id?: string;
     path: string;
+    conditioning?:()=>Uint8Array;
     originalName?: string;
     mimeType?: string;
   }>;
@@ -41,6 +44,9 @@ export interface AnalyzeImageRequest {
   comparisonPng?: Uint8Array;
   checkSingleHandle?: boolean;
   reversedPng?: Uint8Array;
+  direction?: Direction;
+  propLabel?: string;
+  detailViews?: (box:Box,kind:"vessel"|"eyes"|"edges")=>Promise<readonly [Uint8Array,Uint8Array]|undefined>;
   categories?: string[];
   requiredHandleSide?: "left" | "right";
   assetId: string;
@@ -715,6 +721,7 @@ function validScore(value: unknown): value is number {
 }
 
 export function objectVerdict(report:Record<string,unknown>, requiredSide?: unknown) {
+  if (typeof report.objectNotes==="string" && /\b(?:double.handled|two handles|extra handle|multiple (?:mugs|cups|handles)|duplicate (?:mug|cup))\b/i.test(report.objectNotes)) return "mismatch";
   if (report.objectMatch === "mismatch") return "mismatch";
   if (report.objectMatch !== "match" || typeof report.objectNotes !== "string" || !report.objectNotes.trim()) return "uncertain";
   if (requiredSide === "right" || requiredSide === "left") {
@@ -735,7 +742,7 @@ export function libraryChecks(categories:string[], report:Record<string,unknown>
     const check=checks?.[category];
     const note=typeof check?.note==="string" ? check.note.trim().slice(0,240) : "";
     const verdict=category==="accessory" && /\b(unclear|not visible|cannot see|cannot tell|too small|obscured)\b/i.test(note) ? "uncertain"
-      : category==="prop" && requiredSide ?
+      : category==="prop" ?
       objectVerdict({objectMatch:check?.verdict,objectNotes:note,handleSide:report.handleSide},requiredSide)
       : check?.verdict==="mismatch" ? "mismatch" :
       check?.verdict==="match" && note && !/\b(unclear|not visible|occluded|cannot verify|too small|obscured)\b/i.test(note) ? "match" : "uncertain";
@@ -782,75 +789,325 @@ export function compareHandleViews(front:Record<string,unknown>, reversed:Record
   return first;
 }
 
+export function wallReading(data: Record<string, unknown>) {
+  return { clear: data.edge === "loop" || data.edge === "plain", loop: data.edge === "loop" };
+}
+// When both full crops repeat the same side after reflection, the labels
+// are position-biased. Resolve only via two clear, isolated wall readings.
+export function verifyWalls(
+  front: Record<string, unknown>,
+  back: Record<string, unknown>,
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+) {
+  const full = compareHandleViews(front, back);
+  if (
+    full.verdict === "mismatch" ||
+    left.clear !== true ||
+    right.clear !== true ||
+    typeof left.loop !== "boolean" ||
+    typeof right.loop !== "boolean"
+  )
+    return full;
+  const walls = handleEvidence({ leftLoop: left.loop, rightLoop: right.loop, clear: true });
+  if (walls.verdict === "mismatch") return walls;
+  if (
+    walls.verdict !== "match" ||
+    handleEvidence(front).verdict !== "match" ||
+    handleEvidence(back).verdict !== "match"
+  )
+    return { verdict: "uncertain", note: "Handle shape is unclear." };
+  if (full.verdict === "match" && left.loop !== front.leftLoop)
+    return { verdict: "uncertain", note: "Close-up and edge checks conflict." };
+  return walls;
+}
+
 export class ComfyVisionProvider implements ImageAnalysisProvider {
   name = "comfy-qwen3-vl";
   constructor(private readonly config: HttpProviderConfig) {}
   async analyzeImage(request: AnalyzeImageRequest): Promise<AnalyzeImageResult> {
     const baseUrl = requireConfig(this.config.baseUrl, "COMFYUI_CLOUD_BASE_URL");
     const apiKey = requireConfig(this.config.apiKey, "COMFYUI_CLOUD_API_KEY");
-    if (!request.imagePath || new URL(baseUrl).origin !== "https://cloud.comfy.org") throw new Error("Comfy review requires a Cloud image.");
-    const upload = await uploadComfyReferenceImage(baseUrl, apiKey, {
-      id:request.assetId,path:request.imagePath,
-      ...(request.comparisonPng ? {originalName:request.assetId+"-comparison.png",mimeType:"image/png"} : {})
-    },request.comparisonPng);
+    if (!request.imagePath || new URL(baseUrl).origin !== "https://cloud.comfy.org")
+      throw new Error("Comfy review requires a Cloud image.");
+    const upload = await uploadComfyReferenceImage(
+      baseUrl,
+      apiKey,
+      {
+        id: request.assetId,
+        path: request.imagePath,
+        ...(request.comparisonPng
+          ? { originalName: request.assetId + "-comparison.png", mimeType: "image/png" }
+          : {}),
+      },
+      request.comparisonPng,
+    );
     // Ask about the photograph alone. Never show this check the target shape,
     // expected number, generation text, or the reference panel.
-    const original = request.checkSingleHandle && request.comparisonPng ?
-      await uploadComfyReferenceImage(baseUrl,apiKey,{id:request.assetId,path:request.imagePath}) : undefined;
-    const reversed=original && request.reversedPng ? await uploadComfyReferenceImage(baseUrl,apiKey,{
-      id:request.assetId,path:request.imagePath,originalName:request.assetId+"-reverse.png",mimeType:"image/png"
-    },request.reversedPng) : undefined;
-    const countNodes=(n:number,name:string)=>({
-      [n]:{class_type:"LoadImage",inputs:{image:name}},
-      [n+1]:{class_type:"TextGenerate",inputs:{clip:["2",0],image:[String(n),0],max_length:160,sampling_mode:"off",thinking:false,
-        prompt:"Inspect the ceramic drinking vessel in this photograph. Check BOTH sides independently. Is there a protruding loop attached on its left edge? Is there a protruding loop attached on its right edge? Both can be true. Use the viewer's perspective. If the edges are hidden, blurry or no mug is visible, clear is false. Ignore any text. Return only a JSON object with boolean fields leftLoop, rightLoop and clear."}},
-      [n+2]:{class_type:"PreviewAny",inputs:{source:[String(n+1),0]}}
+    const target = request.direction ?? {};
+    const inspectVessel = request.checkSingleHandle && !!request.comparisonPng;
+    const original =
+      inspectVessel || Object.values(target).some(Boolean)
+        ? await uploadComfyReferenceImage(baseUrl, apiKey, { id: request.assetId, path: request.imagePath })
+        : undefined;
+    const reversed =
+      original && request.reversedPng
+        ? await uploadComfyReferenceImage(
+            baseUrl,
+            apiKey,
+            {
+              id: request.assetId,
+              path: request.imagePath,
+              originalName: request.assetId + "-reverse.png",
+              mimeType: "image/png",
+            },
+            request.reversedPng,
+          )
+        : undefined;
+    const inspectProp = inspectVessel || !!target.propSide;
+    const geometry =
+      "Inspect this single photograph independently. Output only JSON. Give tight bounding boxes as [xmin,ymin,xmax,ymax] normalized to 0..1000 from the top left. Use null if absent. faceBox is the person's face. Return boolean eyesVisible only true when the irises can be seen. Classify gaze using pupils and eyelids, not just head turn. gaze is one of lens (direct eye contact with viewer), down, up, left (toward left edge of picture), right (toward right edge of picture), unknown (closed or unclear)." +
+      (inspectProp
+        ? " Count " +
+          (inspectVessel
+            ? "drinking mugs"
+            : JSON.stringify(request.propLabel?.slice(0, 80) ?? "personal objects")) +
+          ". Include integer count and propBox enclosing the entire object including any handles. Use null box for multiple or missing objects. Use exactly the keys faceBox, eyesVisible, gaze, count, propBox. Do not prefix the keys."
+        : "");
+    const nodes = (n: number, name: string, question = geometry) => ({
+      [n]: { class_type: "LoadImage", inputs: { image: name } },
+      [n + 1]: {
+        class_type: "TextGenerate",
+        inputs: {
+          clip: ["2", 0],
+          image: [String(n), 0],
+          max_length: 210,
+          sampling_mode: "off",
+          thinking: false,
+          prompt: question,
+        },
+      },
+      [n + 2]: { class_type: "PreviewAny", inputs: { source: [String(n + 1), 0] } },
     });
     const prompt = {
-      ...(original ? countNodes(5,original.name) : {}),
-      ...(reversed ? countNodes(8,reversed.name) : {}),
-      1:{class_type:"LoadImage",inputs:{image:upload.name}},
-      2:{class_type:"CLIPLoader",inputs:{clip_name:"qwen3vl_8b_fp8_scaled.safetensors",type:"qwen_image"}},
-      3:{class_type:"TextGenerate",inputs:{clip:["2",0],image:["1",0],max_length:request.categories?.length ? 820 : 480,sampling_mode:"off",thinking:false,
-        prompt:visualInstructions + (request.categories?.length ?
-          "\nScore and caption ONLY the large left photo. The small reference panels on the right are in this order from top to bottom: "+request.categories.join(", ")+". Also include a JSON field checks, an object with one key per panel named exactly as listed. Each value must be an object with verdict (match, mismatch or uncertain) and note (short visible evidence from the left photo). For clothes compare cut, fabric, collar, seams, pattern, straps and color. For accessories inspect attachment and shape. For the place compare at least two fixed landmarks and their relative positions, allowing viewpoint changes. Never infer an invisible detail. If hidden or too small use uncertain. Missing or contradictory elements are mismatch." + (request.requiredHandleSide ? " Include top-level handleSide (left, right or unknown) as seen in the left photo." : "") : request.comparisonPng ?
-          "\nThe LEFT panel is the photograph. Only score and caption the LEFT panel. The RIGHT panel is the object reference. Compare the physical object between panels. Return extra JSON fields: objectNotes (one short sentence about its position in the left photo, visible differences, parts and occlusion) and objectMatch (match, mismatch, or uncertain). Missing, duplicated or structurally different objects are a mismatch. Require visible agreement on shape, parts, color and finish for match. If partly hidden or too small to tell, use uncertain." + (request.requiredHandleSide ? " Include handleSide (left, right or unknown) for the object in the photograph from the viewer's perspective. Report which side of the object the handle is on, independently of the reference." : "") : "") + "\nBrief: " + JSON.stringify(request.prompt?.slice(0,1800) ?? "")}},
-      4:{class_type:"PreviewAny",inputs:{source:["3",0]}}
+      ...(original
+        ? {
+            ...nodes(5, original.name),
+            ...nodes(
+              11,
+              original.name,
+              "Audit the person's anatomy. First list the visible wrist cuffs and their individual positions. Trace the corresponding sleeves, including anything crossing horizontally behind the elbows. Count each cuff separately, even one without a hand. Then count the upper arms, forearms and hands. Return only JSON with fields cuffs (array of position strings), upperArms, forearms, hands (integers), impossible (boolean for duplicated or disconnected limbs) and note (short explanation).",
+            ),
+          }
+        : {}),
+      ...(reversed ? nodes(8, reversed.name) : {}),
+      1: { class_type: "LoadImage", inputs: { image: upload.name } },
+      2: {
+        class_type: "CLIPLoader",
+        inputs: { clip_name: "qwen3vl_8b_fp8_scaled.safetensors", type: "qwen_image" },
+      },
+      3: {
+        class_type: "TextGenerate",
+        inputs: {
+          clip: ["2", 0],
+          image: ["1", 0],
+          max_length: request.categories?.length ? 820 : 480,
+          sampling_mode: "off",
+          thinking: false,
+          prompt:
+            visualInstructions +
+            (request.categories?.length
+              ? "\nScore and caption ONLY the large left photo. The small reference panels on the right are in this order from top to bottom: " +
+                request.categories.join(", ") +
+                ". Also include a JSON field checks, an object with one key per panel named exactly as listed. Each value must be an object with verdict (match, mismatch or uncertain) and note (short visible evidence from the left photo). For clothes compare cut, fabric, collar, seams, pattern, straps and color. For accessories inspect attachment and shape. For the place identify two fixed landmarks in both pictures. State their actual positions in the photograph. Swapping sides or moving fixtures is mismatch. Fewer than two visible landmarks is uncertain. For a prop require one instance with the same silhouette, parts, material, color and finish. Check its contact with hands and surfaces. Floating or duplicate objects are mismatch. Never infer an invisible detail. If hidden or too small use uncertain. Missing or contradictory elements are mismatch." +
+                (request.requiredHandleSide
+                  ? " Include top-level handleSide (left, right or unknown) as seen in the left photo."
+                  : "")
+              : request.comparisonPng
+                ? "\nThe LEFT panel is the photograph. Only score and caption the LEFT panel. The RIGHT panel is the object reference. Compare the physical object between panels. Return extra JSON fields: objectNotes (one short sentence about its position in the left photo, visible differences, parts and occlusion) and objectMatch (match, mismatch, or uncertain). Missing, duplicated or structurally different objects are a mismatch. Require visible agreement on shape, parts, color and finish for match. If partly hidden or too small to tell, use uncertain." +
+                  (request.requiredHandleSide
+                    ? " Include handleSide (left, right or unknown) for the object in the photograph from the viewer's perspective. Report which side of the object the handle is on, independently of the reference."
+                    : "")
+                : "") +
+            "\nBrief: " +
+            JSON.stringify(request.prompt?.slice(0, 1800) ?? ""),
+        },
+      },
+      4: { class_type: "PreviewAny", inputs: { source: ["3", 0] } },
     };
-    const response = await fetch(endpoint(baseUrl,"/api/prompt"), {
-      method:"POST",headers:comfyCloudHeaders(apiKey),body:JSON.stringify({prompt,extra_data:{api_key_comfy_org:apiKey}}),
-      signal:AbortSignal.timeout(30000)
+    const submit = async (prompt: Record<string, unknown>) => {
+      const response = await fetch(endpoint(baseUrl, "/api/prompt"), {
+        method: "POST",
+        headers: comfyCloudHeaders(apiKey),
+        body: JSON.stringify({ prompt, extra_data: { api_key_comfy_org: apiKey } }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const payload = (await response.json()) as Record<string, unknown>;
+      if (!response.ok || typeof payload.prompt_id !== "string")
+        throw new Error("Comfy could not start the visual review.");
+      const { details } = await waitForCloudJob(
+        baseUrl,
+        apiKey,
+        payload.prompt_id,
+        payload,
+        this.config,
+        this.name,
+      );
+      return { details, payload };
+    };
+    const { details, payload } = await submit(prompt);
+    const result =
+      (details.outputs as Record<string, { text?: string[] }> | undefined)?.["4"]?.text?.[0] ?? "";
+    const review = checkedReport(this.name, parseJsonFromText(result), {
+      jobId: payload.prompt_id,
+      categories: request.categories,
+      objectComparison: !!request.comparisonPng,
+      requiredHandleSide: inspectVessel ? undefined : request.requiredHandleSide,
     });
-    const payload = await response.json() as Record<string,unknown>;
-    if (!response.ok || typeof payload.prompt_id !== "string") throw new Error("Comfy could not start the visual review.");
-    const {details} = await waitForCloudJob(baseUrl,apiKey,payload.prompt_id,payload,this.config,this.name);
-    const result = (details.outputs as Record<string,{text?:string[]}> | undefined)?.["4"]?.text?.[0] ?? "";
-    const review=checkedReport(this.name,parseJsonFromText(result),{jobId:payload.prompt_id,categories:request.categories,objectComparison:!!request.comparisonPng,requiredHandleSide:request.requiredHandleSide});
+    function read(job: Record<string, unknown>, key: string): Record<string, unknown> {
+      try {
+        const data = parseJsonFromText(
+          (job.outputs as Record<string, { text?: string[] }> | undefined)?.[key]?.text?.[0] ?? "",
+        );
+        return data && typeof data === "object" ? data : {};
+      } catch {
+        return {};
+      }
+    }
+    const front = normalizeGeometry(read(details, "7")),
+      mirror = normalizeGeometry(read(details, "10"));
+    const checks = directionChecks(target, front, mirror);
     if (original) {
-      let raw:Record<string,unknown>={};
-      try { raw=parseJsonFromText((details.outputs as Record<string,{text?:string[]}> | undefined)?.["7"]?.text?.[0] ?? ""); }
-      catch { /* Missing evidence must stay uncertain. */ }
-      let opposite:Record<string,unknown>={};
-      try { opposite=parseJsonFromText((details.outputs as Record<string,{text?:string[]}> | undefined)?.["10"]?.text?.[0] ?? ""); }
-      catch { /* Incomplete views cannot confirm a match. */ }
-      const evidence=compareHandleViews(raw,opposite);
-      if (evidence.verdict==="match" && request.requiredHandleSide &&
-          ((request.requiredHandleSide==="left") !== raw.leftLoop)) {
-        evidence.verdict="mismatch";
-        evidence.note="Handle on the opposite side.";
+      review.metadata.directionChecks = checks;
+      review.metadata.observations = { front, mirror };
+    }
+    const anatomy = read(details, "13");
+    const issue = anatomyIssue(anatomy);
+    if (original) review.metadata.anatomy = anatomy;
+    if (issue) {
+      review.qualityNotes.push(issue);
+      review.metadata.anatomyIssue = true;
+    }
+    const box = inspectVessel ? propBox(front, mirror) : undefined;
+    const face = target.gaze ? validBox(front.faceBox) : undefined;
+    const detailNodes: Record<string, unknown> = {};
+    const addViews = async (
+      key: number,
+      region: Box | undefined,
+      kind: "vessel" | "eyes" | "edges",
+      question: string,
+    ) => {
+      if (!region || !request.detailViews) return;
+      const views = await request.detailViews(region, kind);
+      if (!views) return;
+      const [a, b] = await Promise.all(
+        views.map((png, i) =>
+          uploadComfyReferenceImage(
+            baseUrl,
+            apiKey,
+            {
+              id: request.assetId,
+              path: request.imagePath!,
+              originalName: request.assetId + "-detail-" + key + "-" + i + ".png",
+              mimeType: "image/png",
+            },
+            png,
+          ),
+        ),
+      );
+      Object.assign(detailNodes, nodes(key, a.name, question), nodes(key + 3, b.name, question));
+    };
+    let close: Record<string, unknown> = {};
+    if (box || face) {
+      try {
+        await Promise.allSettled([
+          addViews(
+            17,
+            box,
+            "edges",
+            "The cup is intentionally cut through its middle on the left. Inspect ONLY its outer silhouette on the right of this detail. Classify the edge as loop (a curved handle with a hole), plain (smooth vertical contour with no handle), or unknown (obstructed or indistinct outer edge). The left cut is intentional. Return only JSON with a single field edge.",
+          ),
+          addViews(
+            5,
+            box,
+            "vessel",
+            "Study the silhouette of the mug in this crop. Check the left edge and right edge separately, as seen on screen. A handle is a projecting loop with a hole, joined to the vessel. Both edges can have handles. Ignore rim, shadow and background. Return only JSON booleans leftLoop, rightLoop and clear. Set clear false if any side is hidden, cropped or ambiguous.",
+          ),
+          addViews(
+            11,
+            face,
+            "eyes",
+            "Inspect the eyes. Describe where the whites are visible in the irisOffset field before classifying. If pupils sit to one side in both eyes, report the direction of the side glance. Locate the dark iris within each eye relative to the corners. Report only JSON with boolean eyesVisible (false for shut or nearly shut eyelids, shadow or blur masking the pupils), and gaze: left (toward left edge of photo), right (toward right edge of photo), up, down, lens (unambiguous eye contact with viewer), or unknown. Smiling, facing forward and turning the head do not prove eye contact. A side glance is not lens.",
+          ),
+        ]);
+        if (Object.keys(detailNodes).length) {
+          const result = await submit({ 2: prompt[2], ...detailNodes });
+          close = result.details;
+          review.metadata.detailJobId = result.payload.prompt_id;
+        }
+      } catch {
+        /* A failed detail pass must never silently confirm a match. */
       }
-      review.metadata.handleEvidence=evidence;
-      const entry=(review.metadata.checks as Record<string,{verdict:string;note:string}> | undefined)?.prop;
-      const prior=entry?.verdict ?? review.metadata.objectMatch;
-      const verdict=prior==="mismatch" || evidence.verdict==="mismatch" ? "mismatch" :
-        prior==="match" && evidence.verdict==="match" ? "match" : "uncertain";
-      if(entry){
-        entry.verdict=verdict;
-        entry.note=evidence.verdict==="match" ? evidence.note+" "+entry.note : evidence.note;
-      }else{
-        review.metadata.objectMatch=verdict;
-        review.metadata.objectNotes=evidence.note+" "+(review.metadata.objectNotes ?? "");
+    }
+    if (target.gaze) {
+      const eyes = read(close, "13"),
+        reverse = read(close, "16");
+      review.metadata.eyeEvidence = { eyes, reverse };
+      const reading = corroborateGaze(target, front, mirror, eyes, reverse);
+      if (reading) checks.gaze = reading;
+    }
+    if (inspectVessel) {
+      const raw = read(close, "7"),
+        opposite = read(close, "10");
+      const left = wallReading(read(close, "19")),
+        right = wallReading(read(close, "22"));
+      let evidence = { verdict: "uncertain", note: "Could not isolate one mug in both views." };
+      if (
+        front.count === mirror.count &&
+        typeof front.count === "number" &&
+        Number.isInteger(front.count) &&
+        front.count >= 0 &&
+        front.count !== 1
+      ) {
+        evidence = {
+          verdict: "mismatch",
+          note: front.count === 0 ? "No mug detected." : "Multiple mugs detected.",
+        };
+      } else if (box) {
+        evidence = verifyWalls(raw, opposite, left, right);
+        if (!Object.keys(raw).length || !Object.keys(opposite).length)
+          evidence.note = "Close-up unavailable. Check the mug manually.";
       }
+      const wallSide =
+        left.clear === true &&
+        right.clear === true &&
+        typeof left.loop === "boolean" &&
+        typeof right.loop === "boolean"
+          ? left.loop
+          : raw.leftLoop;
+      const observed = evidence.verdict === "match" ? (wallSide ? "left" : "right") : "unknown";
+      const expected = request.requiredHandleSide;
+      if (expected) {
+        if (observed !== "unknown" && expected !== observed)
+          evidence = { verdict: "mismatch", note: `Handle on the ${observed}, expected ${expected}.` };
+        checks.handleSide = { expected, observed, verdict: evidence.verdict };
+      }
+      review.metadata.handleSide = observed;
+      review.metadata.requiredHandleSide = expected;
+      review.metadata.handleEvidence = { ...evidence, box, raw, opposite, left, right };
+      const entry = (review.metadata.checks as Record<string, { verdict: string; note: string }> | undefined)
+        ?.prop;
+      const prior = entry?.verdict ?? review.metadata.objectMatch;
+      const verdict =
+        prior === "mismatch" || evidence.verdict === "mismatch"
+          ? "mismatch"
+          : prior === "match" && evidence.verdict === "match"
+            ? "match"
+            : "uncertain";
+      const note = [evidence.note, entry?.note ?? review.metadata.objectNotes].filter(Boolean).join(" ");
+      if (entry) Object.assign(entry, { verdict, note });
+      review.metadata.objectMatch = verdict;
+      review.metadata.objectNotes = note;
     }
     return review;
   }
@@ -964,7 +1221,7 @@ export class ComfyUICloudImageGenerationProvider implements ImageGenerationProvi
             (workflowId!=="vas_flux2_klein_library_v1" && workflowId!=="vas_flux2_klein_prop_v1")) throw Error("Library reference mapping missing.");
         for (const [i,ref] of refs.entries()) {
           if (library?.length && library[i].id!==ref.id) throw Error("Reference order mismatch.");
-          const uploaded=await uploadComfyReferenceImage(baseUrl,apiKey,ref);
+          const uploaded=await uploadComfyReferenceImage(baseUrl,apiKey,ref,ref.conditioning?.());
           setWorkflowInput(promptWorkflow,String(17+i*4),"image",uploaded.name);
         }
       }

@@ -1393,3 +1393,66 @@
     width: 100%;
   }
 }
+
+.va-shell .workspace .scene-direction .va-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 0;
+}
+.va-shell .workspace .scene-direction[open] > summary {
+  margin-bottom: 0;
+}
+.va-shell .workspace .shot-direction {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 13px;
+  line-height: 1.4;
+  border-collapse: collapse;
+}
+.va-shell .workspace .shot-direction :is(td,th) {
+  text-align: left;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: capitalize;
+  padding: 5px 0;
+  background: none;
+  border: 0;
+}
+.va-shell .workspace .shot-direction th:first-child {
+  width: 29%;
+}
+.va-shell .workspace .shot-direction thead th {
+  color: var(--muted);
+  text-transform: none;
+  border-bottom: var(--rule);
+}
+.va-shell .workspace .shot-direction td[data-verdict="mismatch"] {
+  color: var(--red);
+}
+.va-shell .workspace .shot-direction td[data-verdict="uncertain"] {
+  color: var(--amber);
+}
+.va-shell .workspace .shot-direction td[data-verdict="match"] span {
+  color: var(--positive);
+}
+.va-shell .workspace .prop-detail {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.va-shell .workspace .prop-detail figure {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.va-shell .workspace .prop-detail :is(img,svg) {
+  background: var(--surface-muted);
+  width: 100%;
+  height: clamp(152px, 32cqw, 260px);
+  border-radius: 5px;
+  object-fit: contain;
+  overflow: hidden;
+}
