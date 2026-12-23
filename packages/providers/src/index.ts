@@ -715,6 +715,8 @@ export function objectVerdict(report:Record<string,unknown>, requiredSide?: unkn
   if (report.objectMatch === "mismatch") return "mismatch";
   if (report.objectMatch !== "match" || typeof report.objectNotes !== "string" || !report.objectNotes.trim()) return "uncertain";
   if (requiredSide === "right" || requiredSide === "left") {
+    // Grips can hide the attachment point even when the reviewer reports a side.
+    if (/\b(held|holds|holding|grip|grasp|fingers|partially visible)\b/i.test(report.objectNotes)) return "uncertain";
     if (report.handleSide !== "left" && report.handleSide !== "right") return "uncertain";
     if (report.handleSide !== requiredSide) return "mismatch";
   }

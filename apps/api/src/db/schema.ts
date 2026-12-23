@@ -442,6 +442,7 @@ export const additiveColumnStatements = [
     statement: "alter table reference_images add column status text not null default 'experimental'"
   },
   { table: "reference_images", column: "identity_pack_id", statement: "alter table reference_images add column identity_pack_id text references identity_packs(id) on delete set null" },
+  { table: "reference_images", column: "prop_json", statement: "alter table reference_images add column prop_json text" },
   { table: "reference_images", column: "role", statement: "alter table reference_images add column role text not null default 'style_only'" },
   { table: "reference_images", column: "view", statement: "alter table reference_images add column view text" },
   { table: "reference_images", column: "source_type", statement: "alter table reference_images add column source_type text not null default 'uploaded'" },

@@ -1,3 +1,4 @@
+import { occasionalItem } from "./Props";
 import { useEffect, useState } from "react";
 import { ArrowRight, Plus, CaretLeft } from "@phosphor-icons/react";
 import {
@@ -36,9 +37,9 @@ export function Booking({ data, navigate }: View) {
   >([]);
   const current = board ? resolveBooking(board, route) : null;
   const { person, brief, recipe } = current ?? {};
-  const objects = person?.referenceImages.filter(r => r.role === "prop" && r.status !== "rejected") ?? [];
-  const [propId, setPropId] = useState(recipe?.generationSettings?.propId ?? "");
-  const [propDescription, setPropDescription] = useState(recipe?.generationSettings?.propDescription ?? "");
+  const objects = person?.referenceImages.filter(r => r.role === "prop" && r.status !== "rejected" && r.item?.mode!=="archived") ?? [];
+  const [selection, setSelection] = useState(recipe ? recipe.generationSettings?.propId ?? "" : "auto");
+  const [override, setOverride] = useState<string | undefined>(recipe?.generationSettings?.propDescription);
   const [scene, setScene] = useState(brief?.visual_direction ?? "");
   const [goal, setGoal] = useState(brief?.goal ?? "");
   const [platform, setPlatform] = useState(brief?.platform_targets ?? "Instagram");
@@ -173,6 +174,10 @@ export function Booking({ data, navigate }: View) {
     );
   }
   const id = person.id;
+  const automatic = !life && !board.simulation && selection==="auto" ? occasionalItem(objects,scene,board.assets,id) : undefined;
+  const propId = selection==="auto" ? automatic?.id ?? "" : selection;
+  const object = objects.find(r=>r.id===propId);
+  const propDescription = override ?? object?.item?.details ?? "";
   const invalidate = () => {
     setSetup(undefined);
     setSaved(undefined);
@@ -216,6 +221,8 @@ export function Booking({ data, navigate }: View) {
       scene: next.visual_direction || scene,
       generationSettings: { ...(propId ? { propId, propDescription } : {}), aspectRatio: target.toLowerCase() === "instagram" ? "4:5" : "9:16" },
     });
+    setSelection(propId);
+    setOverride(propId ? propDescription : undefined);
     setSetup(result.recipe);
     history.replaceState(history.state, "", bookingPath(id, next.id, result.recipe.id));
     window.dispatchEvent(new Event("agency:refresh"));
@@ -321,17 +328,22 @@ export function Booking({ data, navigate }: View) {
               {selected?.description}
             </small>
             {!life && !board.simulation && (objects.length > 0 || propId) && (
-              <div className="va-pair">
-                <label>Object reference
-                  <select value={propId} onChange={event=>{setPropId(event.target.value); setPropDescription("");}}>
+              <>
+                <label>Personal prop
+                  <select value={selection} onChange={e=>{setSelection(e.target.value);setOverride(undefined)}}>
+                    <option value="auto">{automatic ? "Occasional · "+automatic.item?.name : "Occasional · None for this scene"}</option>
                     <option value="">None</option>
-                    {objects.map(r=><option key={r.id} value={r.id}>{r.original_name}</option>)}
+                    {propId && !object && <option value={propId}>Unavailable · Choose another</option>}
+                    {objects.map(r=><option key={r.id} value={r.id}>{r.item?.name ?? r.original_name}</option>)}
                   </select>
                 </label>
-                {propId && <label>Keep consistent
-                  <input value={propDescription} onChange={e=>setPropDescription(e.target.value)} maxLength={300} placeholder="Shape, material, key details" />
-                </label>}
-              </div>
+                {object && <div className="va-prop-detail">
+                  <img className="va-prop-image" src={apiBaseUrl()+"/api/characters/"+id+"/reference-images/"+object.id+"/file"} alt={object.item?.name ?? object.original_name}/>
+                  <label>Keep consistent
+                    <textarea rows={2} value={propDescription} onChange={e=>{setSelection(propId);setOverride(e.target.value)}} maxLength={300} placeholder="Shape, material, key details" />
+                  </label>
+                </div>}
+              </>
             )}
             <details>
               <summary>Creative direction</summary>

@@ -369,8 +369,8 @@ export async function generateImageFromPromptRecipe(
     !settings.mockProviders && route.providers[0] === "comfyui-cloud" &&
     configured?.id === "comfy_workflow_faceid_instantid_sfw" && !routingInput.loraModelId;
   const options = (recipe.recipe as {generationSettings?:{propId?:string;propDescription?:string}})?.generationSettings;
-  const prop = options?.propId ? allReferences.find(r=>r.id===options.propId && r.role==="prop" && r.status!=="rejected") : undefined;
-  const description = typeof options?.propDescription === "string" ? options.propDescription.trim().slice(0,300) : "";
+  const prop = options?.propId ? allReferences.find(r=>r.id===options.propId && r.role==="prop" && r.status!=="rejected" && r.item?.mode!=="archived") : undefined;
+  const description = typeof options?.propDescription === "string" ? options.propDescription.trim().slice(0,300) : prop?.item?.details ?? "";
   if (options?.propId && (!prop || !description || !nativeReference || !profileReferenceImage || recipe.experience_scene_id)) {
     const error = "Select a valid object, its visible details and a supported reference photography setup.";
     runService.failRun(run.id,error);
@@ -406,7 +406,7 @@ export async function generateImageFromPromptRecipe(
     identityPackVersion: identityPack?.version ?? null,
     enforcementMode,
     faceThreshold: identityPack?.face_threshold ?? null,
-    prop: prop ? {id:prop.id, description} : undefined,
+    prop: prop ? {id:prop.id, name:prop.item?.name ?? prop.original_name, description} : undefined,
     referenceImages: inputs.map(({id,sha256,role}) => ({ id,sha256,role })),
     workflow: activeComfyWorkflow ? {
       id: activeComfyWorkflow.id,

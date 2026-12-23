@@ -69,7 +69,35 @@ export interface PlatformPersona {
   updated_at: string;
 }
 
+export interface PersonalItem {
+  name: string;
+  details: string;
+  contexts: string;
+  note: string;
+  mode: "manual" | "occasional" | "archived";
+}
+
+export function parsePersonalItem(value: unknown): PersonalItem {
+  const item = value as Partial<PersonalItem> | null;
+  const clean = (v: unknown, max: number) => typeof v === "string" ? v.trim().slice(0,max) : "";
+  const name = clean(item?.name,80), details = clean(item?.details,300);
+  const note = clean(item?.note,200), contexts = clean(item?.contexts,180);
+  const mode = item?.mode ?? "manual";
+  if (!name || !details || !["manual","occasional","archived"].includes(mode)) throw Error("Give the item a name, visible details and an appearance setting.");
+  if (mode==="occasional" && !contexts.split(",").some(t=>t.trim().length>=2)) throw Error("Add one or more scene keywords for occasional appearances.");
+  return {name,details,note,contexts,mode};
+}
+
+export function updatePersonalItem(db:AppDatabase,characterId:string,imageId:string,input:unknown) {
+  const item = parsePersonalItem(input);
+  const changed = db.prepare("update reference_images set prop_json=?,updated_at=? where id=? and character_id=? and role='prop' and status!='rejected'")
+    .run(JSON.stringify(item),now(),imageId,characterId);
+  if (!changed.changes) throw Error("Item unavailable for this talent.");
+  return item;
+}
+
 export interface ReferenceImage {
+  item?: PersonalItem;
   id: string;
   character_id: string | null;
   file_path: string;
@@ -1000,13 +1028,14 @@ export function upsertPlatformPersona(
 }
 
 export function listReferenceImages(db: AppDatabase, characterId: string): ReferenceImage[] {
-  return db
+  const rows = db
     .prepare(
       `select id, character_id, file_path, original_name, mime_type, size_bytes, status, identity_pack_id,
-       role, view, source_type, parent_reference_id, sha256, width, height, is_primary, created_at, updated_at
+       role, view, source_type, parent_reference_id, sha256, width, height, is_primary, created_at, updated_at, prop_json
        from reference_images where character_id = ? order by created_at desc`
     )
-    .all(characterId) as unknown as ReferenceImage[];
+    .all(characterId) as unknown as (ReferenceImage & {prop_json:string|null})[];
+  return rows.map(({prop_json,...r})=> r.role==="prop" && prop_json ? {...r,item:JSON.parse(prop_json) as PersonalItem} : r);
 }
 
 export function insertReferenceImage(
@@ -1014,7 +1043,7 @@ export function insertReferenceImage(
   input: {
     characterId: string; filePath: string; originalName: string; mimeType: string; sizeBytes: number; status?: string;
     identityPackId?: string | null; role?: string; view?: string | null; sourceType?: string;
-    parentReferenceId?: string | null; sha256?: string | null; width?: number | null; height?: number | null; isPrimary?: number;
+    parentReferenceId?: string | null; sha256?: string | null; width?: number | null; height?: number | null; isPrimary?: number; item?: PersonalItem;
   }
 ): ReferenceImage {
   const timestamp = now();
@@ -1022,8 +1051,8 @@ export function insertReferenceImage(
   db.prepare(
     `insert into reference_images
       (id, character_id, file_path, original_name, mime_type, size_bytes, status, identity_pack_id,
-       role, view, source_type, parent_reference_id, sha256, width, height, is_primary, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       role, view, source_type, parent_reference_id, sha256, width, height, is_primary, created_at, updated_at, prop_json)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     imageId,
     input.characterId,
@@ -1042,7 +1071,8 @@ export function insertReferenceImage(
     input.height ?? null,
     input.isPrimary ?? 0,
     timestamp,
-    timestamp
+    timestamp,
+    input.role==="prop" && input.item ? JSON.stringify(input.item) : null
   );
   return listReferenceImages(db, input.characterId).find((item) => item.id === imageId)!;
 }

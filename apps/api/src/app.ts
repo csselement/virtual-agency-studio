@@ -37,7 +37,7 @@ import {
   insertConstitutionVersion,
   insertMemoryEntry,
   insertProviderJob,
-  insertReferenceImage,
+  parsePersonalItem, updatePersonalItem, insertReferenceImage,
   getAsset,
   getDraft,
   listActivityCandidates,
@@ -493,7 +493,7 @@ export function buildApp(config: ApiConfig) {
   app.post<{
     Params: { id: string };
     Body: {
-      originalName?: string; mimeType?: string; base64?: string; status?: string; identityPackId?: string | null;
+      item?: unknown; originalName?: string; mimeType?: string; base64?: string; status?: string; identityPackId?: string | null;
       role?: string; view?: string | null; sourceType?: string; parentReferenceId?: string | null; width?: number; height?: number;
     };
   }>("/api/characters/:id/reference-images", async (request, reply) => {
@@ -503,6 +503,11 @@ export function buildApp(config: ApiConfig) {
     if (!request.body?.originalName || !request.body?.mimeType || !request.body?.base64) {
       return reply.code(400).send({ error: "Reference image originalName, mimeType, and base64 are required" });
     }
+    let item;
+    if (request.body.role==="prop" && request.body.item !== undefined) {
+      try { item = parsePersonalItem(request.body.item); }
+      catch (error) { return reply.code(400).send({error:(error as Error).message}); }
+    }
     const buffer = Buffer.from(request.body.base64, "base64");
     const stored = saveAssetFile(config, {
       buffer,
@@ -510,7 +515,7 @@ export function buildApp(config: ApiConfig) {
       mimeType: request.body.mimeType
     });
     const referenceImage = insertReferenceImage(db, {
-      characterId: request.params.id,
+      item, characterId: request.params.id,
       filePath: stored.relativePath,
       originalName: stored.originalName,
       mimeType: stored.mimeType,
@@ -527,6 +532,11 @@ export function buildApp(config: ApiConfig) {
       isPrimary: request.body.role === "face_primary" || request.body.role === "body_primary" ? 1 : 0
     });
     return reply.code(201).send({ referenceImage, character: getCharacterDetail(db, request.params.id) });
+  });
+
+  app.patch<{Params:{id:string;imageId:string}}>("/api/characters/:id/props/:imageId",async(request,reply)=>{
+    try { return {item:updatePersonalItem(db,request.params.id,request.params.imageId,request.body)}; }
+    catch(error) { return reply.code(400).send({error:(error as Error).message}); }
   });
 
   app.get<{ Params: { id: string; imageId: string } }>("/api/characters/:id/reference-images/:imageId/file", async (request, reply) => {

@@ -1,4 +1,5 @@
 import { AgencyShell as AppShell, Today as HeartbeatDashboard } from "./AgencyShell";
+import { PropLibrary, type PersonalItem } from "./Props";
 import { Booking as PromptStudioPage } from "./Booking";
 import { Review as DraftReviewDesk, Publishing as CalendarLedgerPage } from "./Review";
 import type { Board } from "./board";
@@ -89,7 +90,8 @@ interface PlatformPersona {
   body: string;
 }
 
-interface ReferenceImage {
+export interface ReferenceImage {
+  item?: PersonalItem;
   id: string;
   file_path: string;
   original_name: string;
@@ -4489,7 +4491,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             ))}
           </div>
           <dl className="profile-facts dossier-facts">
-            <div><dt>Identity stability</dt><dd>{currentIdentityPack?.status === "active" && currentIdentityPack.face_threshold != null ? "Calibrated" : "Preview only"}</dd></div>
+            <div><dt>Identity stability</dt><dd>{currentIdentityPack?.status === "active" && currentIdentityPack.face_threshold != null ? "Calibrated" : currentIdentityPack?.calibration.anchorId && currentIdentityPack.face_threshold != null ? "Calibrated preview" : "Preview only"}</dd></div>
             <div><dt>Development risk</dt><dd>{careerSummary.developmentRisk}</dd></div>
             <div><dt>Director approvals</dt><dd>{pendingProposals ? `${pendingProposals} waiting` : "Clear"}</dd></div>
             <div><dt>Reference</dt><dd>{profileReference ? profileReference.status.replaceAll("_", " ") : "None"}</dd></div>
@@ -4584,6 +4586,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             </article>
           </section>
 
+          <PropLibrary key={character.id} owner={character.id} photos={character.referenceImages} history={identityAssets} reload={load} />
           <details className="identity-bible-shell">
             <summary>
               <span>Identity Bible</span>
@@ -4804,14 +4807,14 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                 <summary>Upload reference</summary>
                 <div className="form-stack">
                   <label>Portrait or style<input type="file" accept="image/*" onChange={event=>uploadReference(event)} /></label>
-                  <label>Object for bookings<input type="file" accept="image/*" onChange={event=>uploadReference(event,"prop")} /></label>
+
                 </div>
               </details>
               {character.referenceImages.length === 0 ? (
                 <EmptyState title="No references" body="Upload a local image to attach it to this character." />
               ) : (
                 <div className="reference-board">
-                  {character.referenceImages.map((item) => (
+                  {character.referenceImages.filter(r=>r.role!=="prop").map((item) => (
                     <div key={item.id}>
                       <img src={`${apiBaseUrl()}/api/characters/${character.id}/reference-images/${item.id}/file`} alt={`${displayName} reference ${item.status}`} />
                       <span>
