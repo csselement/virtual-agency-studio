@@ -10,6 +10,8 @@ import {
 } from "./App";
 import {
   decisions,
+  blockedShot,
+  briefPath,
   decisionPath,
   livePosts,
   portrait,
@@ -33,6 +35,7 @@ const filters = [
 export function Review({ data, navigate }: View) {
   const item = new URLSearchParams(location.search).get("item");
   const { type } = readReviewRouteState();
+  const [snapshot] = useState(data.board);
   const queue = decisions(data);
   const visible = queue.filter((p) => type === "all" || p.type === type);
   const current = item ? visible.find((p) => p.id === item) : visible[0];
@@ -92,7 +95,13 @@ export function Review({ data, navigate }: View) {
         ) : (
           item && (
             <div className="va-padding">
-              This item is no longer in the queue. <button onClick={() => navigate(back)}>View queue</button>
+              {snapshot === data.board ? (
+                "Refreshing review…"
+              ) : (
+                <>
+                  This item is no longer in the queue. <button onClick={() => navigate(back)}>View queue</button>
+                </>
+              )}
             </div>
           )
         )}
@@ -131,6 +140,11 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
     profile = "/characters/" + p.talentId;
   const reference = portrait(data, p.talentId);
   const analysis = a?.latestAnalysis;
+  const blocked = d ? blockedShot(d, board) : "";
+  const brief = board.briefs.find((b) => b.id === d?.content_brief_id && b.character_id === d.character_id);
+  const identityHold =
+    board.enforceIdentity &&
+    (a?.identity_gate_status !== "passed" || a.generation_manifest?.bodyReviewOnly === true);
   const reconsider =
     /regenerat|reject|fix|revise/i.test(analysis?.recommended_action ?? "") ||
     a?.identity_gate_status === "failed";
@@ -149,6 +163,17 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
     <article className="va-panel va-padding">
       <small>{[p.talentName, when(p.createdAt)].filter(Boolean).join(" · ")}</small>
       <h2>{p.title}</h2>
+      {blocked && d && (
+        <div className="va-note">
+          <strong>{blocked}</strong>
+          <div className="va-actions">
+            <button onClick={() => navigate(brief ? briefPath(board, brief) : bookingPath(d.character_id))}>
+              {brief ? "Reopen booking" : "New booking"}
+            </button>
+            <button onClick={() => navigate("/library?characterId=" + d.character_id)}>View portfolio</button>
+          </div>
+        </div>
+      )}
       <fieldset disabled={busy} className="va-fields">
         {a && (
           <div className="va-preview">
@@ -164,16 +189,17 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           </div>
         )}
         {d ? (
-          <Post d={d} submit={submit} back={back} />
+          <Post d={d} submit={submit} back={back} blocked={!!blocked} />
         ) : a ? (
           <>
             {analysis ? (
               <>
-                <strong>{analysis.recommended_action?.replaceAll("_", " ")}</strong>
+                {!identityHold && <strong>{analysis.recommended_action?.replaceAll("_", " ")}</strong>}
                 <p>{analysis.summary || analysis.identity_notes}</p>
                 <small>
-                  Identity · {analysis.identity_match?.replaceAll("_", " ") ?? "Unchecked"}{" "}
-                  {a.identity_gate_status?.replaceAll("_", " ")}
+                  Visual similarity · {analysis.identity_match?.replaceAll("_", " ") ?? "Unchecked"}
+                  <br />
+                  Identity verification ·{a.identity_gate_status?.replaceAll("_", " ")}
                 </small>
                 {!!analysis.quality_issues.length && (
                   <ul>
@@ -190,6 +216,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                 )}
               </>
             ) : null}
+            {identityHold && <div className="va-note">Approval requires a verified identity match.</div>}
             <label>
               Review note
               <input value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -204,6 +231,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
               {analysis && (
                 <>
                   <button
+                    disabled={identityHold}
                     className={reconsider ? "" : "va-primary"}
                     onClick={() =>
                       submit(async () => {
@@ -215,7 +243,10 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                   >
                     Approve for post
                   </button>
-                  <button onClick={() => submit(() => reviewShot("approved_reference"), back)}>
+                  <button
+                    disabled={identityHold}
+                    onClick={() => submit(() => reviewShot("approved_reference"), back)}
+                  >
                     Keep as reference
                   </button>
                 </>
@@ -414,7 +445,7 @@ function Copy({
   );
 }
 
-function Post({ d, submit, back }: { d: Draft; submit: Submit; back: string }) {
+function Post({ d, submit, back, blocked }: { d: Draft; submit: Submit; back: string; blocked: boolean }) {
   const variants = d.variants ?? [];
   const restored = variants.find((v) => sessionStorage.getItem("va-edit-" + v.id));
   const [editing, setEditing] = useState(!!restored);
@@ -434,6 +465,9 @@ function Post({ d, submit, back }: { d: Draft; submit: Submit; back: string }) {
   if (!v) return <p role="alert">No platform copy available.</p>;
   return (
     <>
+      {d.voice_gate_status === "needs_human_review" && (
+        <small>Voice review required · {variants.length} platform versions</small>
+      )}
       {d.revisionNote && (
         <div className="va-note">
           <strong>Requested changes</strong>
@@ -483,7 +517,7 @@ function Post({ d, submit, back }: { d: Draft; submit: Submit; back: string }) {
           )}
           <div className="va-actions">
             <button onClick={() => setEditing(true)}>{ready ? "Edit and reopen review" : "Edit copy"}</button>
-            {needs && (
+            {needs && !blocked && (
               <button className="va-primary" onClick={() => review("approved")}>
                 {variants.length > 1 ? "Approve all " + variants.length + " versions" : "Approve post"}
               </button>
@@ -493,13 +527,13 @@ function Post({ d, submit, back }: { d: Draft; submit: Submit; back: string }) {
                 Return to review
               </button>
             )}
-            {d.status === "approved" && (
+            {!blocked && d.status === "approved" && (
               <button className="va-primary" onClick={() => submit(() => postJson(api + "/export", {}))}>
                 Export to studio
               </button>
             )}
           </div>
-          {d.status === "exported" && (
+          {!blocked && d.status === "exported" && (
             <>
               <small>Studio folder · {d.packages?.[0]?.export_path}</small>
               {d.asset_id && (

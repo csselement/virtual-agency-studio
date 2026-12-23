@@ -841,6 +841,7 @@ describe("api app", () => {
     expect(instagram.disclosure_text).not.toContain("No automatic posting");
     expect(instagram.notes).toBe("Ready for final caption review and publishing approval.");
     expect(instagram.caption).toContain("Draft Loop");
+    expect(instagram.caption).not.toContain("ready-to-post studio portrait");
     expect(instagram.caption).not.toMatch(/Post package|approve_for_draft|manual review|no automatic posting|Virtual Agency Studio/i);
 
     const edited = await app.inject({
@@ -870,9 +871,19 @@ describe("api app", () => {
     expect(revised).toMatchObject({status:"changes_requested", revisionNote:"Replace the last sentence."});
     expect((await decide("approved")).statusCode).toBe(400);
     expect((await decide("needs_review")).statusCode).toBe(200);
+    await app.inject({method:"POST",url:`/api/assets/${assetId}/review`,payload:{status:"rejected_identity_drift"}});
+    expect((await decide("approved")).statusCode).toBe(400);
+    await app.inject({method:"POST",url:`/api/assets/${assetId}/review`,payload:{status:"approved_post_asset"}});
     expect((await decide("approved")).statusCode).toBe(200);
     expect((await record()).statusCode).toBe(400);
+    const changeShot = (status: string) => app.inject({method:"POST", url:`/api/assets/${assetId}/review`, payload:{status}});
+    await changeShot("rejected_identity_drift");
+    expect((await exportFiles()).statusCode).toBe(400);
+    await changeShot("approved_post_asset");
     const previous = (await exportFiles()).json().package;
+    await changeShot("rejected_identity_drift");
+    expect((await record()).statusCode).toBe(400);
+    await changeShot("approved_post_asset");
     await app.inject({method:"PATCH",url:`/api/platform-variants/${instagram.id}`,payload:{caption:"Revised caption."}});
     expect((await record()).statusCode).toBe(400);
     expect((await exportFiles()).statusCode).toBe(400);

@@ -56,6 +56,18 @@ describe("Agency workspace", () => {
       ),
     ).toEqual(["Chapter 1"]);
   });
+  it("flags a draft whose original shot has since been rejected", () => {
+    const drafts = [
+      { id: "d", asset_id: "a1", character_id: "a", status: "needs_review", variants: [], title: "Post" },
+    ];
+    const assets = [{ id: "a1", character_id: "a", status: "rejected_identity_drift" }];
+    const rows = decisions({
+      board: { ...board, drafts, assets },
+      characters: board.people,
+      runs: [],
+    } as unknown as AppData);
+    expect(rows[0].statusLabel).toEqual("Review blocked shot");
+  });
   it("retains simultaneous publications without assigning dates to drafts", () => {
     const events = ["published", "scheduled", "needs_feedback", "published"].map((status, i) => ({
       id: String(i),

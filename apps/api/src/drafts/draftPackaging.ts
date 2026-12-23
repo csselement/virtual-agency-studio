@@ -37,54 +37,21 @@ function defaultHashtags(platform: string) {
   return "#syntheticmedia #virtualcreator";
 }
 
-function tidySentence(value: string | null | undefined, fallback: string) {
-  const cleaned = (value ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/\bpost package\b/gi, "")
-    .replace(/\bmanual review\b/gi, "")
-    .replace(/\bno automatic posting\b/gi, "")
-    .replace(/\bapprove_for_draft\b/gi, "")
-    .replace(/\bready-to-post\b/gi, "composed")
-    .replace(/\bplatform-ready\b/gi, "composed")
-    .trim();
-  if (!cleaned) return fallback;
-  return cleaned.endsWith(".") || cleaned.endsWith("!") || cleaned.endsWith("?") ? cleaned : `${cleaned}.`;
+// Voice rules and scenes are production context. A fallback must never paste them into public copy.
+function fallbackCaption(character: CharacterDetail | undefined) {
+  const name = character?.name.replace(/\s+\d{4}-\d{2}-\d{2}T[\d-]+Z$/, "").trim();
+  return name ? `A portrait of ${name}.` : "Studio portrait.";
 }
 
-function extractSceneFromPrompt(prompt: string | null | undefined) {
-  const match = prompt?.match(/SCENE\s*\n([\s\S]*?)(?:\n\n[A-Z][A-Z ]+\n|$)/);
-  return match?.[1]
-    ?.split("\n")
-    .map((line) => line.trim())
-    .find(Boolean);
-}
-
-function audienceScene(asset: AssetSummary, brief: ContentBrief | undefined) {
-  const scene = brief?.visual_direction ?? extractSceneFromPrompt(asset.original_prompt) ?? asset.latestAnalysis?.alt_text;
-  return tidySentence(scene, "A quiet working moment with visible notes, texture, and intent.");
-}
-
-function audienceAngle(brief: ContentBrief | undefined, character: CharacterDetail | undefined) {
-  const fromBrief = brief?.caption_angle && !/caption for|caption variants|platform-ready|synthetic media/i.test(brief.caption_angle) ? brief.caption_angle : null;
-  const voice = character?.voiceGuides[0]?.body;
-  return tidySentence(fromBrief ?? voice, "Small decisions, made visible.");
-}
-
-function variantCaption(platform: string, asset: AssetSummary, brief: ContentBrief | undefined, character: CharacterDetail | undefined) {
-  const name = character?.name ?? "the character";
-  const scene = audienceScene(asset, brief);
-  const angle = audienceAngle(brief, character);
-
-  if (platform === "instagram") {
-    return `${scene}\n\n${name} keeps the frame quiet so the next decision can stand out. ${angle}`;
+function requireCurrentShot(db: AppDatabase, draft: DraftSummary) {
+  const asset = draft.asset;
+  if (!asset || asset.character_id !== draft.character_id || asset.status !== "approved_post_asset") {
+    throw new Error("This shot is no longer approved for a post. Review the shot or choose a new one.");
   }
-  if (platform === "threads") {
-    return `${scene}\n\nThe useful part is the rhythm: what gets kept, what gets removed, and what becomes clear enough to act on.`;
+  if (getSetting(db, "identityEnforcementMode") === "enforced" &&
+      (asset.identity_gate_status !== "passed" || (asset.generation_manifest as {bodyReviewOnly?:boolean} | null)?.bodyReviewOnly === true)) {
+    throw new Error("The current shot has not passed identity verification.");
   }
-  if (platform === "tiktok") {
-    return `${scene}\n\nA quick visual beat from ${name}'s working rhythm: edited tools, calm focus, next step in view.`;
-  }
-  return `${scene}\n\n${name} in a composed working moment, built around clarity, restraint, and follow-through.`;
 }
 
 function readinessNote(asset: AssetSummary) {
@@ -138,9 +105,9 @@ export function createDraftPackageRun(db: AppDatabase, config: ApiConfig, runSer
       draftId: draft.id,
       platform,
       postFormat: platform === "threads" ? "text_with_image" : "single_image",
-      caption: variantCaption(platform, asset, brief, character),
+      caption: fallbackCaption(character),
       hashtags: defaultHashtags(platform),
-      altText: analysis?.alt_text ?? `Synthetic creator image for ${title}.`,
+      altText: analysis?.alt_text ?? fallbackCaption(character),
       disclosureText: "AI-generated synthetic media.",
       aiGeneratedFlag: 1,
       paidPartnershipFlag: 0,
@@ -168,6 +135,7 @@ export function reviewDraft(db: AppDatabase, runService: RunService, draftId: st
   };
   if (!allowed[current.status]?.includes(status)) throw new Error("This post changed. Refresh before deciding.");
   if (status === "changes_requested" && !reason?.trim()) throw new Error("Describe the changes requested.");
+  if (status === "approved") requireCurrentShot(db, current);
   const draft = updateDraftStatus(db, draftId, status);
   if (["approved", "exported"].includes(status)) {
     db.prepare("update drafts set voice_gate_status = 'human_approved', updated_at = ? where id = ?").run(new Date().toISOString(), draftId);
@@ -255,6 +223,7 @@ export function exportDraftPackage(db: AppDatabase, config: ApiConfig, runServic
   const draft = getDraft(db, draftId);
   if (!draft) throw new Error(`Draft not found: ${draftId}`);
   if (draft.status !== "approved") throw new Error("Approve this version before exporting.");
+  requireCurrentShot(db, draft);
   const asset = draft.asset_id ? getAsset(db, draft.asset_id) : undefined;
   if (!asset?.file_path) throw new Error("Draft asset file is missing.");
   const variants = listPlatformVariants(db, draft.id);
@@ -302,6 +271,7 @@ export function markDraftPublished(
     if (draft.asset?.identity_gate_status !== "passed") throw new Error("Draft asset has not passed the Identity Pack gate.");
     if (!['human_approved', 'passed'].includes(draft.voice_gate_status)) throw new Error("Draft voice requires human approval before publishing.");
   }
+  requireCurrentShot(db, draft);
   if (draft.status !== "exported" || !draft.packages?.length) throw new Error("Export the approved post before recording it live.");
   if (input.status && input.status !== "published") throw new Error("Only live posts belong in the publication history.");
   if (!draft.variants?.some(variant => variant.platform === input.platform)) throw new Error("Select a platform in this post.");

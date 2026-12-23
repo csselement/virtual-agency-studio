@@ -1235,3 +1235,201 @@ body,
     gap: 8px;
   }
 }
+
+/* Give roster actions and profile attributes room at laptop widths. */
+.va-shell .va-guide {
+  max-width: 790px;
+}
+.va-shell .casting-facts,
+.va-shell .dossier-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  border: none;
+}
+.va-shell .casting-facts > div,
+.va-shell .dossier-stat-grid article {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 10px;
+  border: 0;
+  background: var(--background);
+  border-radius: 8px;
+  min-height: auto;
+}
+.va-shell .casting-facts strong,
+.va-shell .dossier-stat-grid strong {
+  font-size: 14px;
+  letter-spacing: 0;
+  color: var(--ink);
+  line-height: 1.4;
+  overflow-wrap: normal;
+}
+.va-shell .casting-facts span,
+.va-shell .dossier-stat-grid span {
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--muted);
+}
+.va-shell .dossier-stat-grid p {
+  display: none;
+}
+.va-shell .casting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.va-shell .character-dossier-shell {
+  grid-template-columns: minmax(260px, 29%) minmax(0, 1fr);
+  gap: 24px;
+}
+.va-shell .talent-profile-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(190px, 1fr);
+  gap: 12px;
+}
+.va-shell :is(.talent-career-snapshot, .talent-next-move) {
+  padding: 18px;
+  align-content: start;
+  min-height: 0;
+}
+.va-shell .talent-career-snapshot p,
+.va-shell .talent-next-move p {
+  font-size: 14px;
+  color: var(--muted);
+}
+.va-shell .talent-career-snapshot span {
+  font: 600 18px/1.35 var(--font-sans);
+  text-transform: none;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.va-shell
+  :is(.asset-lane button.selected, .asset-lane button.selected *, .character-card strong, .asset-card strong) {
+  color: var(--ink);
+}
+.va-shell .va-header button,
+.va-shell .va-search,
+.va-shell .va-fields button,
+.va-shell .va-toolbar button,
+.va-shell .workspace button.primary-action {
+  border-radius: 8px !important;
+}
+.va-shell .va-row {
+  border-radius: 0 !important;
+}
+.va-shell .casting-mark,
+.va-shell .character-card .thumb,
+.va-shell .identity-portrait {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.va-shell
+  .workspace
+  :is(
+    .machine-room,
+    .settings-preview,
+    .identity-hero,
+    .life-section,
+    .life-now-card,
+    .life-planner-panel,
+    .life-continuity-panel,
+    .life-scene-card,
+    .life-profile-details,
+    .model-dossier-panel,
+    .character-card,
+    .asset-card
+  ) {
+  border-radius: 12px !important;
+}
+:root[data-theme="dark"]
+  .va-shell
+  .workspace
+  > :not(.va-page)
+  :is(
+    article,
+    aside,
+    section,
+    details,
+    fieldset,
+    table,
+    td,
+    th,
+    .form-stack,
+    .empty-state,
+    .profile-facts div,
+    .casting-mark,
+    .identity-portrait,
+    .thumb,
+    .casting-panel,
+    .notice,
+    .section-heading,
+    .editor-drawer,
+    .status-choice,
+    .life-decision-card,
+    .life-scene-card,
+    .life-meter-list,
+    .status-panel,
+    .machine-room,
+    .asset-card span,
+    .help-shell,
+    .identity-stat-grid div,
+    .asset-card em,
+    .casting-facts div,
+    .character-card,
+    .talent-stage-pill,
+    .life-mode-badge,
+    .life-needs-grid div,
+    .life-experience
+  ) {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+:root[data-theme="dark"]
+  .va-shell
+  .workspace
+  > :not(.va-page)
+  :is(h1, h2, h3, h4, h5, summary, label, strong, b, dt, dd, p, small, em, span, blockquote, pre) {
+  color: var(--ink);
+}
+:root[data-theme="dark"] .va-shell .workspace button.primary-action :is(span, small, b, strong) {
+  color: var(--on-primary);
+}
+@media (max-width: 1120px) {
+  .va-shell .talent-profile-command {
+    grid-template-columns: 1fr;
+  }
+  .va-shell .character-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(288px, 0.9fr);
+    gap: 14px;
+  }
+  .va-shell .casting-panel {
+    padding: 14px;
+  }
+}
+@media (max-width: 800px) {
+  .va-shell .character-layout,
+  .va-shell .character-dossier-shell {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .va-shell .character-layout > * {
+    grid-column: 1/-1;
+  }
+  .va-shell .dossier-portrait {
+    max-height: 310px;
+    aspect-ratio: auto;
+  }
+  .va-shell .dossier-portrait img {
+    object-fit: contain;
+  }
+  .va-shell .workspace .topbar.page-heading {
+    position: static;
+    margin: 0;
+    justify-content: flex-start;
+  }
+}

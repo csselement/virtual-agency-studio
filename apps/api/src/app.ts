@@ -199,6 +199,7 @@ export function buildApp(config: ApiConfig) {
 
     return {
       board: {
+        enforceIdentity: getSetting(db, "identityEnforcementMode") === "enforced",
         stories: db.prepare(`select character_id, title, status, planning_run_id, 'arc' as kind from life_arcs
           union all select character_id, title, status, planning_run_id, 'experience' as kind from experiences`).all(),
         assets: assets.map(({original_prompt, negative_prompt, metadata, ...asset}) => asset),

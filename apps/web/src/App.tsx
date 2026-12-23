@@ -1784,7 +1784,7 @@ export function buildTalentCareerSummary(character: CharacterSummary | Character
     pendingDecisionCount > 0
       ? "Review Career Direction"
       : stage === "new_face"
-        ? "Approve New Face"
+        ? "Generate profile"
         : stage === "at_risk"
           ? "Review Development Risk"
           : stage === "paused_retired"
@@ -4091,6 +4091,7 @@ function CharactersPage({
                     key={character.id}
                     type="button"
                     onClick={() => {
+                      if(window.matchMedia("(max-width:740px)").matches) return navigate("/characters/"+character.id);
                       setSelectedCharacterId(character.id);
                       replaceRouteQuery("/talent", { selected: character.id });
                     }}
@@ -4107,7 +4108,7 @@ function CharactersPage({
                       <strong>{career.displayName}</strong>
                       <em className="talent-stage-pill">{talentStageLabel(career.stage)}</em>
                       <p>{career.shortPositioning}</p>
-                      <small>{career.bestPlatform} · {career.momentum} · {career.nextRecommendedMove}</small>
+                      <small>{career.momentum}</small>
                     </div>
                   </button>
                 );
@@ -4133,7 +4134,7 @@ function CharactersPage({
                 )}
               </div>
               <div>
-                <span className="eyebrow">Talent file</span>
+
                 <h2>{selectedCareer.displayName}</h2>
               </div>
               <div className="casting-facts">
@@ -4154,18 +4155,12 @@ function CharactersPage({
                   <strong>{selectedCareer.momentum}</strong>
                 </div>
               </div>
-              <button className="casting-run" type="button" onClick={() => navigate(`/characters/${selectedCharacter.id}`)}>
-                <span>Next recommended move</span>
-                <strong>{selectedCareer.nextRecommendedMove}</strong>
-                <small>{selectedCareer.latestAudienceSignal}</small>
-              </button>
               <div className="casting-actions">
                 <button className="primary-action" type="button" onClick={() => navigate(`/characters/${selectedCharacter.id}`)}>
-                  Open Talent Profile
+                  Profile
                 </button>
-                <button className="text-button" type="button" onClick={() => navigate(selectedRun ? `/runs/${selectedRun.id}` : runQuery("needs_review"))}>
-                  Production Logs
-                </button>
+                <button onClick={() => navigate(`/characters/${selectedCharacter.id}/life`)}>Life</button>
+                <button onClick={() => navigate(`/prompt-studio?characterId=${selectedCharacter.id}`)}>New booking</button>
               </div>
             </div>
           ) : (
@@ -4405,7 +4400,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
   const profilePrimaryActionLabel = pendingProposals
     ? "Review Career Direction"
     : careerSummary.stage === "new_face"
-      ? "Approve New Face"
+      ? "Generate profile"
       : "New booking";
   const profilePrimaryAction = () => {
     if (pendingProposals) {
@@ -4437,7 +4432,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
       <header className="topbar page-heading">
         <div>
           <button className="text-button" type="button" onClick={() => navigate("/talent")}>
-            Back to Roster
+            Talent
           </button>
           <span className="eyebrow">Talent Profile</span>
           <h1>{displayName}</h1>
@@ -4493,8 +4488,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
             </article>
 
             <article className="settings-preview talent-next-move">
-              <div className="section-heading"><h2>Next Recommended Move</h2></div>
-              <strong>{careerSummary.nextRecommendedMove}</strong>
+              <div className="section-heading"><h2>Next action</h2></div>
               <p>{careerSummary.latestAudienceSignal}</p>
               <div className="button-stack">
                 <button className="primary-action" type="button" onClick={profilePrimaryAction}>{profilePrimaryActionLabel}</button>
@@ -5661,6 +5655,16 @@ function FeedbackPage({ data, navigate, title = "Audience" }: { data: AppData; n
 
   async function submitFeedback() {
     if (!selectedEvent) return;
+    if (!Object.values(feedbackForm).some(value => value.trim())) {
+      setError("Enter a metric or observation before saving.");
+      return;
+    }
+    const metrics = [feedbackForm.impressions,feedbackForm.reach,feedbackForm.likes,feedbackForm.comments,
+      feedbackForm.shares,feedbackForm.saves,feedbackForm.profileVisits,feedbackForm.followsGained];
+    if (metrics.some(value => value && (!Number.isSafeInteger(Number(value)) || Number(value)<0))) {
+      setError("Metrics must be whole numbers of zero or more.");
+      return;
+    }
     setError(null);
     setMessage(null);
     try {
@@ -5992,164 +5996,22 @@ function PlaceholderPage({ title }: { title: string }) {
   );
 }
 
-const helpWorkflow = [
-  {
-    label: "Director's Desk",
-    path: "/",
-    intent: "Start here when you are unsure what needs attention.",
-    operatorAction: "Check today's decisions, active production, review-ready work, and blocked studio jobs."
-  },
-  {
-    label: "Scouting",
-    path: "/create",
-    intent: "Scout New Faces and open new agency work.",
-    operatorAction: "Choose the kind of talent or work to start before dropping into a detailed tool."
-  },
-  {
-    label: "Bookings",
-    path: "/prompt-studio",
-    intent: "Plan creative assignments for represented talent.",
-    operatorAction: "Propose booking ideas, create shoot briefs, and prepare creative treatments."
-  },
-  {
-    label: "Review Desk",
-    path: "/review",
-    intent: "Judge prepared work before it moves forward.",
-    operatorAction: "Approve, revise, or reject work that is waiting on director approval."
-  },
-  {
-    label: "Publishing",
-    path: "/calendar",
-    intent: "Plan placements and record what went live.",
-    operatorAction: "Inspect planned placements, packages, and manual publishing state."
-  },
-  {
-    label: "Portfolio",
-    path: "/library",
-    intent: "Find candidate shots, references, and approved work.",
-    operatorAction: "Browse talent, portfolio shots, references, and production-ready material."
-  },
-  {
-    label: "Roster",
-    path: "/talent",
-    intent: "Manage represented talent and identity decisions.",
-    operatorAction: "Review talent setup, appearance, voice, public story, lived experience, and proposals."
-  },
-  {
-    label: "Audience",
-    path: "/insights",
-    intent: "Understand public response and iteration history.",
-    operatorAction: "Log audience response, launch audience debriefs, and inspect what the studio learned."
-  }
-];
-
-const helpSupport = [
-  ["Studio Ops", "Configure provider routing, studio schedule, workflow engines, and production logs."],
-  ["Talent detail pages", "Edit identity bible, references, voice, lived experience, and proposals after entering Roster."],
-  ["Production Log detail", "Trace RunEvents, provider jobs, artifacts, decisions, and failures without changing publishing state."]
-];
-
 function HelpPage({ navigate }: { navigate: (path: string) => void }) {
-  return (
-    <>
-      <header className="topbar page-heading">
-        <div>
-          <p className="eyebrow">Agency guide</p>
-          <h1>How Virtual Agency Studio works</h1>
-        </div>
-      </header>
-
-      <section className="help-shell">
-        <article className="help-intro help-intro-distilled">
-          <div>
-            <span>Core idea</span>
-            <h2>One character moves through a repeatable production cycle.</h2>
-            <p>Scout talent, produce work, review decisions, publish manually, and use audience response to guide the next booking.</p>
-          </div>
-        </article>
-
-        <section className="help-principles" aria-label="Agency principles">
-          <article>
-            <span>01</span>
-            <strong>Production logs are the audit trail</strong>
-            <p>Every automated action should create readable RunEvents so the director can inspect what happened and why.</p>
-          </article>
-          <article>
-            <span>02</span>
-            <strong>Publication stays manual</strong>
-            <p>VAS prepares packages and ledger entries, but the director decides when and where something goes live.</p>
-          </article>
-          <article>
-            <span>03</span>
-            <strong>Identity changes are gated</strong>
-            <p>Public story, lived experience, and Identity Bible changes are proposals until the director approves them.</p>
-          </article>
-        </section>
-
-        <section className="help-workflow" aria-label="VAS workflow stages">
-          <div className="section-heading">
-            <span>Workflow</span>
-            <h2>The agency cycle</h2>
-          </div>
-          <div className="help-stage-list">
-            {helpWorkflow.map((stage, index) => (
-              <article key={stage.label}>
-                <div className="help-stage-index">{String(index + 1).padStart(2, "0")}</div>
-                <div>
-                  <h3>{stage.label}</h3>
-                  <p>{stage.operatorAction}</p>
-                </div>
-                <button type="button" onClick={() => navigate(stage.path)}>
-                  Open
-                </button>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section className="help-reference-grid">
-          <article>
-            <div className="section-heading">
-              <span>Support tools</span>
-              <h2>Where the extra nav items fit</h2>
-            </div>
-            <dl>
-              {helpSupport.map(([term, description]) => (
-                <div key={term}>
-                  <dt>{term}</dt>
-                  <dd>{description}</dd>
-                </div>
-              ))}
-            </dl>
-          </article>
-          <article>
-            <div className="section-heading">
-              <span>Status language</span>
-              <h2>How to read blockers</h2>
-            </div>
-            <dl>
-              <div>
-                <dt>Attention</dt>
-                <dd>Something needs a director decision, usually a review gate, social package, portfolio shot, or audience item.</dd>
-              </div>
-              <div>
-                <dt>Ready</dt>
-                <dd>The stage has enough input to proceed, but it is not urgent.</dd>
-              </div>
-              <div>
-                <dt>Blocked</dt>
-                <dd>An earlier stage must be completed before this stage can produce useful work.</dd>
-              </div>
-              <div>
-                <dt>Complete</dt>
-                <dd>The stage has produced usable output for the current cycle.</dd>
-              </div>
-            </dl>
-          </article>
-        </section>
-      </section>
-    </>
-  );
+  const topics = [
+    ["Talent and Life", "Profiles hold identity, voice and references. In Life, each experience can change memory and mood, even if it stays private.", "/talent"],
+    ["Bookings", "Start from an approved scene or an independent brief. Preparing a shoot saves the direction. Generating a shot calls the image provider.", "/prompt-studio"],
+    ["Portfolio", "Reference shots guide identity. Post assets can be paired with captions. Each decision stays with the shot.", "/library"],
+    ["Review", "Review photos, copy and disclosures. Requested changes stay open. Editing approved copy reopens review.", "/review"],
+    ["Publishing", "Export saves a version on the studio computer. Publish on the platform separately, then record its URL and publication time.", "/calendar"],
+    ["Audience", "Responses belong to a specific live post. Proposed changes to a profile require a separate decision.", "/insights"],
+    ["Production history", "Inspect a generation, retry a failed job or trace a decision.", "/runs"],
+    ["Studio Ops", "Manage providers, photography profiles and recurring production.", "/settings"]
+  ];
+  return <section className="va-page"><header className="va-header"><h1>Agency guide</h1></header>
+    <div className="va-panel va-guide">{topics.map(([label, description, url]) =>
+      <button key={url} className="va-row" onClick={()=>navigate(url)}><div><strong>{label}</strong><small>{description}</small></div><CaretRight/></button>
+    )}</div>
+  </section>;
 }
 
 function SettingsPage({ data, navigate }: { data: AppData; navigate: (path: string) => void }) {

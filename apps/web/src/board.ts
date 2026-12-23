@@ -17,6 +17,7 @@ import type {
 } from "./App";
 
 export interface Board {
+  enforceIdentity?: boolean;
   assets: ImageAsset[];
   drafts: Draft[];
   briefs: ContentBrief[];
@@ -45,6 +46,18 @@ export const bookingPath = (id: string, b?: string, r?: string) =>
   "/prompt-studio?" +
   new URLSearchParams({ characterId: id, ...(b ? { briefId: b } : {}), ...(r ? { recipeId: r } : {}) });
 export const decisionPath = (p: Packet) => "/review?item=" + encodeURIComponent(p.id);
+export function blockedShot(d: Draft, board: Board) {
+  const asset = board.assets.find((a) => a.id === d.asset_id);
+  if (!asset || asset.character_id !== d.character_id) return "No matching shot";
+  if (asset.status === "rejected_identity_drift") return "Shot rejected for identity drift";
+  if (asset.status !== "approved_post_asset") return "Shot no longer approved for this post";
+  if (
+    board.enforceIdentity &&
+    (asset.identity_gate_status !== "passed" || asset.generation_manifest?.bodyReviewOnly === true)
+  )
+    return "Identity verification required";
+  return "";
+}
 export function decisions(data: AppData) {
   const board = data.board;
   if (!board) return [];
@@ -79,13 +92,15 @@ export function decisions(data: AppData) {
           ...p,
           title: prefix || "Post for " + p.talentName,
           statusLabel:
-            (
-              {
-                approved: "Ready to export",
-                exported: "Record live post",
-                changes_requested: "Changes requested",
-              } as Record<string, string>
-            )[d.status] ?? "Review post",
+            blockedShot(d, board) && d.status !== "changes_requested"
+              ? "Review blocked shot"
+              : ((
+                  {
+                    approved: "Ready to export",
+                    exported: "Record live post",
+                    changes_requested: "Changes requested",
+                  } as Record<string, string>
+                )[d.status] ?? "Review post"),
         };
       if (a)
         return {
