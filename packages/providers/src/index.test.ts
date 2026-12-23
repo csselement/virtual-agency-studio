@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  objectVerdict,
   ComfyUICloudImageGenerationProvider,
   HermesCreativeTextProvider, HermesImageAnalysisProvider,
   HermesImageGenerationProvider,
@@ -329,4 +330,13 @@ describe("mock providers", () => {
     expect(result.status).toBe("completed");
     expect(result.metadata.url).toBe("https://cdn.example/image.png");
   });
+});
+
+it("holds an object verdict if the review contradicts itself about visibility",()=>{
+  expect(objectVerdict({objectMatch:"match",objectNotes:"Handle partially occluded by her hand."})).toBe("uncertain");
+  expect(objectVerdict({objectMatch:"match",objectNotes:"Fully visible and not occluded."})).toBe("match");
+  expect(objectVerdict({objectMatch:"match",objectNotes:"Similar",handleSide:"left"},"right")).toBe("mismatch");
+  expect(objectVerdict({objectMatch:"match",objectNotes:"Similar"},"right")).toBe("uncertain");
+  expect(objectVerdict({objectMatch:"match"})).toBe("uncertain");
+  expect(objectVerdict({objectMatch:"mismatch",objectNotes:"No mug present."})).toBe("mismatch");
 });

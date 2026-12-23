@@ -69,7 +69,7 @@ import {
   upsertPlatformPersona
 } from "./db/repositories";
 import {
-  getActiveIdentityPack, activateIdentityPack,
+  getActiveIdentityPack, getPreviewIdentityPack, measureCalibration, activateIdentityPack,
   activateLoraModel,
   addCalibrationSamples,
   candidateStages,
@@ -207,9 +207,9 @@ export function buildApp(config: ApiConfig) {
           union all select character_id, title, status, planning_run_id, 'experience' as kind from experiences`).all(),
         assets: assets.map(({original_prompt, negative_prompt, metadata, ...asset}) => ({...asset, eligibleForPost: eligibleForPost(db,asset)})),
         drafts, events: publishingEvents, briefs: listContentBriefs(db),
-        recipes: listPromptRecipes(db).map(({recipe, negative_prompt, ...row}) => row),
+        recipes: listPromptRecipes(db).map(({recipe, negative_prompt, ...row}) => ({...row, generationSettings: (recipe as {generationSettings?:unknown})?.generationSettings})),
         people: characters.map(c => ({
-          ...c, calibrated: getActiveIdentityPack(db,c.id)?.face_threshold != null, referenceImages: listReferenceImages(db, c.id),
+          ...c, previewThreshold: getPreviewIdentityPack(db,c.id)?.face_threshold, calibrated: getActiveIdentityPack(db,c.id)?.face_threshold != null, referenceImages: listReferenceImages(db, c.id),
           identityProposals: pendingIdentityProposals.filter(p => p.character_id === c.id), recentRuns: []
         }))
       },
@@ -630,6 +630,22 @@ export function buildApp(config: ApiConfig) {
     Body: { samples?: Array<{ assetId?: string | null; referenceImageId?: string | null; label: "approved" | "rejected"; similarity: number }> };
   }>("/api/identity-packs/:id/calibrate", async (request, reply) => {
     try {
+      const samples = request.body?.samples ?? [];
+      if (samples.some(s=>s.assetId || s.referenceImageId)) {
+        const pack = getIdentityPack(db,request.params.id);
+        if (!pack) throw Error("Unknown identity pack");
+        const run = runService.createRun({type:"identity_training",characterId:pack.character_id,title:"Measure face calibration"});
+        runService.updateRunStatus(run.id,"running");
+        try {
+          const updated = await measureCalibration(db,config,pack.id,samples);
+          runService.appendRunEvent(run.id,"automation.decision","Compared labelled frames against the approved portrait.",{packId:pack.id, ...updated.calibration, threshold:updated.face_threshold});
+          runService.completeRun(run.id,"Face calibration measured.");
+          return {pack:updated};
+        } catch (error) {
+          runService.failRun(run.id,error instanceof Error ? error.message : "Calibration failed");
+          throw error;
+        }
+      }
       return { pack: addCalibrationSamples(db, request.params.id, request.body?.samples ?? []) };
     } catch (error) {
       return reply.code(400).send({ error: error instanceof Error ? error.message : "Unable to calibrate identity pack" });

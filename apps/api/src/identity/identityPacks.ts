@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { evaluateIdentity } from "./identityEvaluator";
 import type { ApiConfig } from "../config";
 import type { AppDatabase } from "../db/database";
 import { getAsset, getCharacter, insertReferenceImage, listReferenceImages } from "../db/repositories";
@@ -70,6 +71,9 @@ export function getIdentityPack(db: AppDatabase, packId: string) {
   const pack = parsePack(row);
   pack.references = listReferenceImages(db, pack.character_id).filter((reference) => reference.identity_pack_id === pack.id);
   pack.coverage = identityPackCoverage(pack.references);
+  if (pack.calibration.anchorId && !pack.calibration.labels) {
+    pack.calibration.labels = Object.fromEntries((db.prepare("select coalesce(asset_id,reference_image_id) as id,label from identity_calibration_samples where identity_pack_id=?").all(packId) as Row[]).map(r=>[r.id,r.label]));
+  }
   return pack;
 }
 
@@ -92,7 +96,7 @@ export function createIdentityPack(db: AppDatabase, characterId: string) {
     "insert into identity_packs (id, character_id, version, status, body_canon_json, calibration_json, created_at, updated_at) values (?, ?, ?, 'building', '{}', '{}', ?, ?)"
   ).run(packId, characterId, version, timestamp, timestamp);
   if (version === 1) {
-    db.prepare("update reference_images set identity_pack_id = ?, role = 'legacy_origin', is_primary = 0 where character_id = ? and status = 'approved' and identity_pack_id is null")
+    db.prepare("update reference_images set identity_pack_id = ?, role = 'legacy_origin', is_primary = 0 where character_id = ? and status = 'approved' and identity_pack_id is null and role not in ('prop','calibration_negative')")
       .run(packId, characterId);
     db.prepare("update assets set identity_gate_status = 'legacy_unverified' where character_id = ? and kind = 'generated_image'").run(characterId);
   }
@@ -109,7 +113,7 @@ export function updateBodyCanon(db: AppDatabase, packId: string, bodyCanon: Reco
 }
 
 export function identityPackCoverage(references: ReturnType<typeof listReferenceImages>) {
-  const approved = references.filter((reference) => reference.status === "approved");
+  const approved = references.filter((reference) => reference.status === "approved" && !["prop","calibration_negative"].includes(reference.role));
   const has = (role: string, view?: string) => approved.some((reference) => reference.role === role && (!view || reference.view === view));
   const expressionCount = approved.filter((reference) => reference.role === "expression").length;
   const requirements = {
@@ -191,24 +195,86 @@ export function reviewIdentityReference(
   return getIdentityPack(db, pack.id)!;
 }
 
+export function calibrationAnchor(pack: IdentityPackSummary) {
+  const approved = pack.references?.filter(r => r.status === "approved") ?? [];
+  return approved.find(r => r.role === "face_primary" && r.is_primary === 1)
+    ?? approved.find(r => r.role === "legacy_origin");
+}
+
+export function getPreviewIdentityPack(db: AppDatabase, characterId: string) {
+  const row = db.prepare("select id from identity_packs where character_id = ? and status = 'calibrating' and face_threshold is not null order by version desc limit 1").get(characterId) as {id:string} | undefined;
+  const pack = row && getIdentityPack(db,row.id);
+  const anchor = pack && calibrationAnchor(pack);
+  if (pack && anchor && pack.calibration.enoughSamples && pack.calibration.separated &&
+      pack.calibration.anchorId === anchor.id && pack.calibration.anchorHash === anchor.sha256) return pack;
+}
+
+type Label = {assetId?: string | null; referenceImageId?: string | null; label: "approved" | "rejected"};
+
+export async function measureCalibration(db: AppDatabase, config: ApiConfig, packId: string, labels: Label[]) {
+  const pack = getIdentityPack(db, packId);
+  const anchor = pack && calibrationAnchor(pack);
+  if (!pack || !anchor) throw Error("Select an approved face reference first.");
+  if (!labels.length || labels.length > 64) throw Error("Select between 1 and 64 labelled frames.");
+  const references = listReferenceImages(db, pack.character_id);
+  const samples = [];
+  const previous = db.prepare("select asset_id,reference_image_id from identity_calibration_samples where identity_pack_id=?").all(packId) as Row[];
+  const seen = new Set<string>([createHash("sha256").update(readFileSync(join(config.dataDir,anchor.file_path))).digest("hex")]);
+  for (const r of previous) {
+    const prior = r.asset_id ? getAsset(db,String(r.asset_id)) : references.find(ref=>ref.id===r.reference_image_id);
+    if (prior?.file_path && prior.character_id===pack.character_id) seen.add(createHash("sha256").update(readFileSync(join(config.dataDir,prior.file_path))).digest("hex"));
+  }
+  for (const label of labels) {
+    if (!!label.assetId === !!label.referenceImageId || !["approved","rejected"].includes(label.label)) throw Error("Expected a single labelled frame.");
+    const row = label.assetId ? getAsset(db,label.assetId) : references.find(r => r.id === label.referenceImageId);
+    if (!row?.file_path || row.character_id !== pack.character_id || row.id === anchor.id || ("role" in row && row.role === "prop")) throw Error("Invalid calibration frame.");
+    const path = join(config.dataDir,row.file_path);
+    const hash = createHash("sha256").update(readFileSync(path)).digest("hex");
+    if (hash === anchor.sha256 || seen.has(hash)) throw Error("Duplicate calibration image.");
+    seen.add(hash);
+    const score = await evaluateIdentity(config.identityEvaluatorUrl,join(config.dataDir,anchor.file_path),path);
+    if (score.faceCount !== 1 || score.similarity == null) throw Error("Each calibration frame must contain one measurable face.");
+    samples.push({...label,similarity:score.similarity});
+  }
+  const current = getIdentityPack(db,packId);
+  if (!current || calibrationAnchor(current)?.id !== anchor.id || current.updated_at !== pack.updated_at) throw Error("Pack changed while comparing faces.");
+  return addCalibrationSamples(db,packId,samples,{anchorId:anchor.id,anchorHash:anchor.sha256});
+}
+
 export function addCalibrationSamples(
   db: AppDatabase,
   packId: string,
-  samples: Array<{ assetId?: string | null; referenceImageId?: string | null; label: "approved" | "rejected"; similarity: number }>
+  samples: Array<{ assetId?: string | null; referenceImageId?: string | null; label: "approved" | "rejected"; similarity: number }>,
+  measured?: {anchorId:string;anchorHash?:string|null}
 ) {
   const pack = getIdentityPack(db, packId);
   if (!pack) throw new Error("Identity pack not found");
+  if (["active","retired"].includes(pack.status)) throw Error("Active or retired packs are immutable");
+  const existing = db.prepare("select asset_id,reference_image_id from identity_calibration_samples where identity_pack_id=?").all(packId) as Row[];
+  if (existing.length && (pack.calibration.anchorId !== measured?.anchorId || pack.calibration.anchorHash !== measured?.anchorHash)) throw Error("Cannot mix calibration sources or portraits.");
+  const used = new Set(existing.map(r=>r.asset_id ?? r.reference_image_id));
+  for (const s of samples) {
+    if (!Number.isFinite(s.similarity) || s.similarity < -1 || s.similarity > 1 || !["approved","rejected"].includes(s.label)) throw Error("Invalid calibration sample");
+    const id = s.assetId ?? s.referenceImageId;
+    if (id && used.has(id)) throw Error("Duplicate calibration sample");
+    if (id) used.add(id);
+  }
   const insert = db.prepare(
     "insert into identity_calibration_samples (id, identity_pack_id, asset_id, reference_image_id, label, similarity, created_at) values (?, ?, ?, ?, ?, ?, ?)"
   );
-  for (const sample of samples) {
-    if (!Number.isFinite(sample.similarity) || sample.similarity < -1 || sample.similarity > 1) throw new Error("Similarity must be between -1 and 1");
-    insert.run(`calibration_${randomUUID()}`, packId, sample.assetId ?? null, sample.referenceImageId ?? null, sample.label, sample.similarity, now());
+  db.exec("savepoint calibration");
+  try {
+    for (const sample of samples) insert.run(`calibration_${randomUUID()}`, packId, sample.assetId ?? null, sample.referenceImageId ?? null, sample.label, sample.similarity, now());
+    const result = calibrateIdentityPack(db, packId, measured);
+    db.exec("release calibration");
+    return result;
+  } catch (error) {
+    db.exec("rollback to calibration; release calibration");
+    throw error;
   }
-  return calibrateIdentityPack(db, packId);
 }
 
-export function calibrateIdentityPack(db: AppDatabase, packId: string) {
+export function calibrateIdentityPack(db: AppDatabase, packId: string, measured?: {anchorId:string;anchorHash?:string|null}) {
   const pack = getIdentityPack(db, packId);
   if (!pack) throw new Error("Identity pack not found");
   const rows = db.prepare("select label, similarity from identity_calibration_samples where identity_pack_id = ?").all(packId) as Array<{ label: string; similarity: number }>;
@@ -219,7 +285,7 @@ export function calibrateIdentityPack(db: AppDatabase, packId: string) {
   const enoughSamples = approved.length >= 5 && rejected.length >= 5;
   const separated = minimumApproved !== null && maximumRejected !== null && minimumApproved > maximumRejected;
   const threshold = enoughSamples && separated ? maximumRejected! + (minimumApproved! - maximumRejected!) * 0.6 : null;
-  const calibration = { approvedCount: approved.length, rejectedCount: rejected.length, minimumApproved, maximumRejected, enoughSamples, separated };
+  const calibration = { ...measured, approvedCount: approved.length, rejectedCount: rejected.length, minimumApproved, maximumRejected, enoughSamples, separated };
   db.prepare("update identity_packs set face_threshold = ?, calibration_json = ?, status = ?, updated_at = ? where id = ?")
     .run(threshold, JSON.stringify(calibration), pack.status === "building" ? "calibrating" : pack.status, now(), packId);
   return getIdentityPack(db, packId)!;
@@ -228,6 +294,7 @@ export function calibrateIdentityPack(db: AppDatabase, packId: string) {
 export function activateIdentityPack(db: AppDatabase, packId: string) {
   const pack = getIdentityPack(db, packId);
   if (!pack) throw new Error("Identity pack not found");
+  if (pack.calibration.anchorId && pack.calibration.anchorId !== calibrationAnchor(pack)?.id) throw Error("Recalibrate against the primary portrait before activation.");
   if (!pack.coverage?.complete) throw new Error("Identity pack is missing required approved views");
   if (!pack.coverage.trainingReady) throw new Error("Identity pack needs at least 12 approved training-eligible references");
   if (pack.face_threshold === null || pack.calibration.enoughSamples !== true || pack.calibration.separated !== true) {
@@ -305,7 +372,7 @@ export function exportTrainingPack(db: AppDatabase, config: ApiConfig, runServic
   const pack = getIdentityPack(db, packId);
   if (!pack) throw new Error("Identity pack not found");
   if (!pack.coverage?.trainingReady) throw new Error("Identity pack is not training-ready");
-  const eligible = (pack.references ?? []).filter((reference) => reference.status === "approved" && !["legacy_origin", "style_only"].includes(reference.role));
+  const eligible = (pack.references ?? []).filter((reference) => reference.status === "approved" && !["legacy_origin", "style_only", "prop", "calibration_negative"].includes(reference.role));
   const run = runService.createRun({ characterId: pack.character_id, type: "identity_training", title: "Identity LoRA Training Export" });
   runService.updateRunStatus(run.id, "running");
   const exportName = `identity-pack-${pack.character_id}-${pack.version}`;

@@ -114,7 +114,7 @@ interface IdentityPack {
   status: "building" | "calibrating" | "active" | "retired";
   body_canon: Record<string, unknown>;
   face_threshold: number | null;
-  calibration: { approvedCount?: number; rejectedCount?: number; enoughSamples?: boolean; separated?: boolean; minimumApproved?: number; maximumRejected?: number };
+  calibration: { labels?:Record<string,string>; anchorId?:string; approvedCount?: number; rejectedCount?: number; enoughSamples?: boolean; separated?: boolean; minimumApproved?: number; maximumRejected?: number };
   regression: { passed?: boolean; missing?: string[]; knownDriftFalseAccepts?: number };
   references: ReferenceImage[];
   coverage: { approvedCount: number; complete: boolean; trainingReady: boolean; requirements: Record<string, boolean> };
@@ -139,6 +139,7 @@ interface WritingExemplar {
 
 interface CharacterDetail extends CharacterSummary {
   calibrated?: boolean;
+  previewThreshold?: number;
   constitutions: ConstitutionVersion[];
   canon: CanonEntry[];
   memory: MemoryEntry[];
@@ -343,6 +344,7 @@ interface ContentBrief {
 }
 
 interface PromptRecipe {
+  generationSettings?: {propId?:string;propDescription?:string};
   photography_profile_id?: string | null;
   experience_scene_id?: string | null;
   id: string;
@@ -999,7 +1001,8 @@ export function safeAssetAltText(altText: string | null | undefined, fallback: s
 export function profileReferenceImage(referenceImages: ReferenceImage[]) {
   return referenceImages.find(image => image.status === "approved" && image.role === "face_primary" && image.is_primary === 1)
     ?? referenceImages.find(image => image.status === "approved" && image.role === "legacy_origin")
-    ?? referenceImages.find(image => image.status === "approved") ?? referenceImages[0] ?? null;
+    ?? referenceImages.find(image => image.status === "approved" && image.role !== "prop" && image.role !== "calibration_negative")
+    ?? referenceImages.find(image => image.status !== "rejected" && image.role !== "prop" && image.role !== "calibration_negative") ?? null;
 }
 
 export function agencyFacingPackageTitle(title: string | null | undefined, talentName?: string | null) {
@@ -4217,6 +4220,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
   const [bodyCanonJson, setBodyCanonJson] = useState("{}");
   const [candidateStage, setCandidateStage] = useState("face_master");
   const [candidateRecipeId, setCandidateRecipeId] = useState("");
+  const [faceLabels,setFaceLabels] = useState<Record<string,string>>({});
   const [calibrationText, setCalibrationText] = useState("");
   const [regressionText, setRegressionText] = useState(JSON.stringify({
     scenes: ["close-up", "three-quarter", "profile", "seated", "standing-full-body", "varied-lighting", "work", "travel"].map((name) => ({ name, attempts: 1, passed: false })),
@@ -4243,6 +4247,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
       const exemplarsPayload = exemplarsResponse.ok ? await exemplarsResponse.json() as { exemplars: WritingExemplar[] } : { exemplars: [] };
       setCharacter(payload.character);
       setIdentityPacks(packsPayload.packs);
+      setFaceLabels({});
       setLoraModels(packsPayload.loraModels);
       setIdentityAssets(assetsPayload.assets);
       setIdentityRecipes(recipesPayload.recipes);
@@ -4287,7 +4292,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
     }
   }
 
-  async function uploadReference(event: React.ChangeEvent<HTMLInputElement>) {
+  async function uploadReference(event: React.ChangeEvent<HTMLInputElement>, role = "style_only") {
     const file = event.target.files?.[0];
     if (!file) {
       return;
@@ -4301,7 +4306,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
     await submit(`/api/characters/${characterId}/reference-images`, {
       originalName: file.name,
       mimeType: file.type || "application/octet-stream",
-      base64,
+      base64, role,
       status: "experimental"
     }, "Reference image uploaded.");
   }
@@ -4346,7 +4351,10 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
 
   async function calibratePack(pack: IdentityPack) {
     await runIdentityAction("calibrate", async () => {
-      const samples = calibrationText.trim().startsWith("[")
+      const selected = Object.entries(faceLabels).filter(([,label])=>label);
+      const samples = selected.length ? selected.map(([id,label])=>({
+        ...(id.startsWith("ref_") ? {referenceImageId:id} : {assetId:id}),label
+      })) : calibrationText.trim().startsWith("[")
         ? JSON.parse(calibrationText)
         : calibrationText.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
             const [label, similarity] = line.split(/[,:\s]+/);
@@ -4389,11 +4397,18 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
 
   const activeConstitution = character.constitutions.find((item) => item.is_active === 1) ?? character.constitutions[0];
   const currentIdentityPack = identityPacks.find((pack) => pack.status === "active") ?? identityPacks[0] ?? null;
+  const calibrationFrames = [
+    ...character.referenceImages.filter(r=>r.role!=="prop" && r.id!==currentIdentityPack?.calibration.anchorId &&
+      !(r.status==="approved" && ["legacy_origin","face_primary"].includes(r.role ?? "")))
+      .map(r=>({id:r.id,src:`${apiBaseUrl()}/api/characters/${characterId}/reference-images/${r.id}/file`})),
+    ...identityAssets.filter(r=>r.character_id===characterId && r.kind==="generated_image" && r.file_path && r.provider!=="mock-image-generation")
+      .map(r=>({id:r.id,src:`${apiBaseUrl()}/api/assets/${r.id}/file`}))
+  ];
   const packCandidateAssets = currentIdentityPack
     ? identityAssets.filter((asset) => asset.identity_pack_id === currentIdentityPack.id && Boolean(asset.generation_manifest?.packCandidate))
     : [];
   const profileReference =
-    character.referenceImages.find((item) => item.status === "approved") ?? character.referenceImages[0] ?? null;
+    profileReferenceImage(character.referenceImages);
   const pendingCareerProposals = character.identityProposals.filter((proposal) => proposal.status === "proposed");
   const pendingProposals = pendingCareerProposals.length;
   const approvedCanon = character.canon.filter((item) => item.status === "approved").length;
@@ -4555,7 +4570,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                 <EmptyState title="No portfolio anchors" body="Approve reference images or portfolio shots to anchor this talent's book." />
               ) : (
                 <div className="reference-board portfolio-highlight-board">
-                  {character.referenceImages.slice(0, 4).map((item) => (
+                  {character.referenceImages.filter(r => r.status !== "rejected" && r.role !== "prop").slice(0, 4).map((item) => (
                     <div key={item.id}>
                       <img src={`${apiBaseUrl()}/api/characters/${character.id}/reference-images/${item.id}/file`} alt={`${displayName} portfolio highlight`} />
                       <span>
@@ -4662,6 +4677,7 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                     <div><dt>Approved references</dt><dd>{currentIdentityPack.coverage.approvedCount}</dd></div>
                     <div><dt>Role coverage</dt><dd>{currentIdentityPack.coverage.complete ? "Complete" : "Incomplete"}</dd></div>
                     <div><dt>Training package</dt><dd>{currentIdentityPack.coverage.trainingReady ? "Ready" : "Needs 12–20 approved images"}</dd></div>
+                    <div><dt>Calibration</dt><dd>{currentIdentityPack.calibration.approvedCount ?? 0} matches · {currentIdentityPack.calibration.rejectedCount ?? 0} controls</dd></div>
                     <div><dt>Face threshold</dt><dd>{currentIdentityPack.face_threshold === null ? "Not calibrated" : currentIdentityPack.face_threshold.toFixed(4)}</dd></div>
                     <div><dt>Active LoRA</dt><dd>{loraModels.find((model) => model.status === "active")?.comfy_model_name ?? "None · full-body is review-only"}</dd></div>
                   </dl>
@@ -4700,11 +4716,24 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
                       </details>
 
                       <details className="editor-drawer">
-                        <summary>3. Calibrate objective face threshold</summary>
+                        <summary>3. Calibrate face matching</summary>
                         <div className="form-stack">
-                          <p>Enter at least five approved and five rejected examples, one per line, such as <code>approved,0.71</code>. Overlapping groups block activation.</p>
-                          <textarea value={calibrationText} onChange={(event) => setCalibrationText(event.target.value)} placeholder={"approved,0.74\napproved,0.72\nrejected,0.49"} rows={8} />
-                          <button type="button" disabled={pendingAction === "calibrate"} onClick={() => calibratePack(currentIdentityPack)}>Calibrate threshold</button>
+                          {(currentIdentityPack.calibration.anchorId || !currentIdentityPack.calibration.approvedCount && !currentIdentityPack.calibration.rejectedCount) ? <>
+                            <p>Choose five or more examples of each. Labels affect face matching only.</p>
+                            <div className="reference-board">
+                              {calibrationFrames.map(({id,src},i)=>{
+                                const saved = currentIdentityPack.calibration.labels?.[id];
+                                return <div key={id}>
+                                  <a href={src} target="_blank" rel="noreferrer"><img loading="lazy" src={src} alt={`Frame ${i+1}`} /></a>
+                                  <select aria-label={`Identity for frame ${i+1}`} disabled={!!saved} value={saved ?? faceLabels[id] ?? ""} onChange={e=>setFaceLabels({...faceLabels,[id]:e.target.value})}>
+                                    <option value="">Skip</option><option value="approved">Same person</option><option value="rejected">Different person</option>
+                                  </select>
+                                </div>;
+                              })}
+                            </div>
+                          </> : <>
+                          <textarea value={calibrationText} onChange={(event) => setCalibrationText(event.target.value)} placeholder={"approved,0.74\napproved,0.72\nrejected,0.49"} rows={8} /></>}
+                          <button type="button" disabled={pendingAction === "calibrate" || (!Object.values(faceLabels).some(Boolean) && !calibrationText.trim())} onClick={() => calibratePack(currentIdentityPack)}>Calibrate threshold</button>
                         </div>
                       </details>
 
@@ -4774,7 +4803,8 @@ function CharacterProfilePage({ characterId, data, navigate }: { characterId: st
               <details className="editor-drawer">
                 <summary>Upload reference</summary>
                 <div className="form-stack">
-                  <input type="file" accept="image/*" onChange={uploadReference} />
+                  <label>Portrait or style<input type="file" accept="image/*" onChange={event=>uploadReference(event)} /></label>
+                  <label>Object for bookings<input type="file" accept="image/*" onChange={event=>uploadReference(event,"prop")} /></label>
                 </div>
               </details>
               {character.referenceImages.length === 0 ? (

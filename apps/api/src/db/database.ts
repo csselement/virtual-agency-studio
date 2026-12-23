@@ -15,6 +15,8 @@ export function openDatabase(options: DatabaseOptions): AppDatabase {
   mkdirSync(dirname(databasePath), { recursive: true });
 
   const db = new DatabaseSync(databasePath);
+  // Brief contention with another Agency worker must not strand a submitted job.
+  db.exec("pragma busy_timeout = 5000");
   db.exec("pragma foreign_keys = on");
   return db;
 }

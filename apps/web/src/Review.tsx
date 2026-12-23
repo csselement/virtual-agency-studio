@@ -140,6 +140,8 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   const run = data.runs.find((r) => r.id === runId);
   const base = "/api/assets/" + assetId,
     profile = "/characters/" + p.talentId;
+  const prop = a?.generation_manifest?.prop as {id:string;description:string} | undefined;
+  const propUrl = prop && apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + prop.id + "/file";
   const source = (a?.generation_manifest?.referenceImages as { id: string }[] | undefined)?.[0];
   const reference = source
     ? apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + source.id + "/file"
@@ -200,6 +202,9 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           <Post d={d} submit={submit} back={back} blocked={!!blocked} />
         ) : a ? (
           <>
+            {prop && propUrl && <a className="va-actions" href={propUrl} target="_blank" rel="noreferrer">
+              <img width="56" src={propUrl} alt="Object reference" /><small>{prop.description}</small>
+            </a>}
             {analysis ? (
               <>
                 {!identityHold && !failedMatch && (
@@ -232,7 +237,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                   : a.identity_gate_status === "failed_quality"
                     ? "Quality check failed"
                     : a.generation_manifest?.previewOnly
-                      ? "Preview only · Identity uncalibrated"
+                      ? a.generation_manifest.faceThreshold != null ? "Preview only · Pack pending activation" : "Preview only · Identity uncalibrated"
                       : "Post approval requires verified identity and quality."}
               </div>
             )}

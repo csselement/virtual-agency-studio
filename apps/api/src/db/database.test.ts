@@ -11,6 +11,7 @@ describe("database initialization", () => {
     const dir = mkdtempSync(join(tmpdir(), "vas-db-"));
     const db = openDatabase({ databaseUrl: join(dir, "agency.sqlite") });
 
+    expect(db.prepare("pragma busy_timeout").get()).toMatchObject({ timeout: 5000 });
     migrateDatabase(db);
     migrateLifeDatabase(db);
     const seedResult = seedDemoData(db);

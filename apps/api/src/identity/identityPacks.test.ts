@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { migrateDatabase, openDatabase } from "../db/database";
 import { insertCharacter, insertReferenceImage, upsertComfyWorkflow } from "../db/repositories";
 import { preflightComfyIdentityWorkflow } from "../providers/comfyWorkflows";
-import { activateIdentityPack, addCalibrationSamples, createIdentityPack, recordIdentityRegression, updateBodyCanon } from "./identityPacks";
+import { getPreviewIdentityPack, activateIdentityPack, addCalibrationSamples, createIdentityPack, recordIdentityRegression, updateBodyCanon } from "./identityPacks";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -95,4 +95,26 @@ describe("Comfy identity preflight", () => {
     expect(result.ready).toBe(false);
     expect(result.missingNodeClasses).toEqual(["SaveImage"]);
   });
+});
+
+it("only applies a preview calibration to its approved portrait and protects it from manual edits", () => {
+  const { db, pack, character, close } = fixture();
+  try {
+    const face = pack.references![0];
+    const matches = [0.68,0.71,0.72,0.75,0.77].map(similarity=>({label:"approved" as const,similarity}));
+    const controls = [0.10,0.12,0.14,0.20,0.25].map(similarity=>({label:"rejected" as const,similarity}));
+    addCalibrationSamples(db,pack.id,[...matches,...controls],{anchorId:face.id,anchorHash:face.sha256});
+    expect(getPreviewIdentityPack(db,character.id)?.face_threshold).toBeCloseTo(0.508);
+    expect(() => addCalibrationSamples(db,pack.id,controls)).toThrow(/mix/);
+    db.prepare("update reference_images set status='rejected' where id=?").run(face.id);
+    expect(getPreviewIdentityPack(db,character.id)).toBeUndefined();
+  } finally { close(); }
+});
+it("does not count a duplicate or partial batch", () => {
+  const {db,pack,close} = fixture();
+  try {
+    const row = {assetId:"a",label:"approved" as const,similarity:0.72};
+    expect(()=>addCalibrationSamples(db,pack.id,[row,row])).toThrow(/Duplicate/);
+    expect(db.prepare("select count(*) as n from identity_calibration_samples").get()).toMatchObject({n:0});
+  } finally { close(); }
 });

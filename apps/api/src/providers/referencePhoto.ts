@@ -22,12 +22,13 @@ export function frameFor(recipe: unknown) {
 export function referencePhoto(
   source: ComfyWorkflowSummary,
   frame: ReturnType<typeof frameFor>,
+  withProp = false,
 ): ComfyWorkflowSummary {
   const { width, height } = frame;
   const node = (class_type: string, inputs: Record<string, unknown>) => ({ class_type, inputs });
   return {
     ...source,
-    id: "vas_flux2_klein_reference_v1",
+    id: withProp ? "vas_flux2_klein_prop_v1" : "vas_flux2_klein_reference_v1",
     name: "FLUX.2 Klein 9B · Reference portrait",
     version: 1,
     identity_method: "reference_latent",
@@ -59,7 +60,13 @@ export function referencePhoto(
       7: node("VAEEncode", { pixels: ["6", 0], vae: ["3", 0] }),
       8: node("ReferenceLatent", { conditioning: ["5", 0], latent: ["7", 0] }),
       9: node("EmptyFlux2LatentImage", { width, height, batch_size: 1 }),
-      10: node("BasicGuider", { model: ["1", 0], conditioning: ["8", 0] }),
+      ...(withProp ? {
+        17: node("LoadImage", { image: "prop.png" }),
+        18: node("ImageScaleToTotalPixels", { image:["17",0], upscale_method:"area", megapixels:0.25, resolution_steps:16 }),
+        19: node("VAEEncode", { pixels:["18",0], vae:["3",0] }),
+        20: node("ReferenceLatent", { conditioning:["8",0], latent:["19",0] }),
+      } : {}),
+      10: node("BasicGuider", { model: ["1", 0], conditioning: [withProp ? "20" : "8", 0] }),
       11: node("RandomNoise", { noise_seed: 0 }),
       12: node("KSamplerSelect", { sampler_name: "euler" }),
       13: node("Flux2Scheduler", { width, height, steps: 4 }),
@@ -76,17 +83,18 @@ export function referencePhoto(
   };
 }
 
-export function photoPrompt(recipe: unknown, direction: string, fallback: string, variation = "") {
+export function photoPrompt(recipe: unknown, direction: string, fallback: string, variation = "", prop = "") {
   const blocks = (recipe as { blocks?: Record<string, string> })?.blocks;
   if (!blocks?.scene || typeof blocks.scene !== "string") return fallback;
   const wardrobe = blocks.appearance?.match(/^Style language:\s*(.+?)(?:\.\s|$)/im)?.[1];
   const scene = blocks.scene.split(/\n(?:A concise process-aware caption|\d+ image prompt)/i)[0];
   const dressed =
-    /\b(wear(?:s|ing)?|dressed|wardrobe|outfit|shirt|apron|sweater|coat|jacket|dress|jeans|t-shirt|blouse|suit|sleeves|hoodie|uniform)\b/i.test(
+    /\b(wear(?:s|ing)?|dressed|wardrobe|outfit|shirt|overshirt|sweatshirt|crew neck|apron|sweater|coat|jacket|dress|jeans|t-shirt|blouse|suit|sleeves|hoodie|uniform)\b/i.test(
       scene + " " + variation,
     );
   return [
-    "Make a new photograph of this exact person. Keep the face in the reference, including the eye shape and spacing, nose, lips, jaw, hairline, age and skin tone. Keep the haircut. Change the scene and pose.",
+    "A candid photograph with a single subject. The exact adult in image 1 appears once. Keep other people outside the frame. Keep the relative spacing and shapes of eyes, brows, nose, lips and jaw, the hairline, haircut, age and skin markings. Let the expression and head angle change naturally with the action.",
+    prop && "Use image 2 only for the object. Show it once, at its real scale in the scene lighting. Preserve its silhouette, proportions, material and details: " + prop + ".",
     scene,
     variation,
     !dressed && wardrobe && "Clothing: " + wardrobe + ".",

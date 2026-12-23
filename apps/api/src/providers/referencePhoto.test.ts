@@ -5,7 +5,8 @@ import { migrateLifeDatabase } from "../life/schema";
 import { migratePhotographyDatabase } from "../photography/schema";
 import { migrateDatabase } from "../db/database";
 import { insertAsset, insertAssetAnalysis, type ComfyWorkflowSummary } from "../db/repositories";
-import { reviewAsset } from "../assets/creativeLoop";
+import sharp from "sharp";
+import { objectComparison, reviewAsset } from "../assets/creativeLoop";
 import { RunService } from "../runs/runService";
 
 it("feeds portrait latents into the sampler and matches the requested canvas", () => {
@@ -76,4 +77,23 @@ it("discards historical fallback scores and blocks live approvals in shadow mode
   } finally {
     db.close();
   }
+});
+
+it("adds one object after the portrait without replacing face conditioning", () => {
+  const graph = referencePhoto({} as ComfyWorkflowSummary,frameFor({}),true);
+  expect(graph.workflow[17]).toMatchObject({class_type:"LoadImage"});
+  expect(graph.workflow[20]).toMatchObject({inputs:{conditioning:["8",0],latent:["19",0]}});
+  expect(graph.workflow[10]).toMatchObject({inputs:{conditioning:["20",0]}});
+  const prompt = photoPrompt({blocks:{scene:"Sitting outside"}},"35mm","fallback","","single handle");
+  expect(prompt).toContain("single handle");
+});
+
+it("compares the uncut photograph on the left with the physical reference on the right",async()=>{
+  const color = (background:string)=>sharp({create:{width:100,height:125,channels:3,background}}).png().toBuffer();
+  const sheet = await objectComparison(await color("red"),await color("blue"));
+  const {data,info} = await sharp(sheet).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  const row = Math.floor(info.height/2)*info.width*3;
+  expect([...data.subarray(row,row+3)]).toEqual([255,0,0]);
+  const edge = row+(info.width-1)*3;
+  expect([...data.subarray(edge,edge+3)]).toEqual([0,0,255]);
 });

@@ -36,6 +36,9 @@ export function Booking({ data, navigate }: View) {
   >([]);
   const current = board ? resolveBooking(board, route) : null;
   const { person, brief, recipe } = current ?? {};
+  const objects = person?.referenceImages.filter(r => r.role === "prop" && r.status !== "rejected") ?? [];
+  const [propId, setPropId] = useState(recipe?.generationSettings?.propId ?? "");
+  const [propDescription, setPropDescription] = useState(recipe?.generationSettings?.propDescription ?? "");
   const [scene, setScene] = useState(brief?.visual_direction ?? "");
   const [goal, setGoal] = useState(brief?.goal ?? "");
   const [platform, setPlatform] = useState(brief?.platform_targets ?? "Instagram");
@@ -211,7 +214,7 @@ export function Booking({ data, navigate }: View) {
       contentBriefId: next.id,
       platform: target,
       scene: next.visual_direction || scene,
-      generationSettings: { aspectRatio: target.toLowerCase() === "instagram" ? "4:5" : "9:16" },
+      generationSettings: { ...(propId ? { propId, propDescription } : {}), aspectRatio: target.toLowerCase() === "instagram" ? "4:5" : "9:16" },
     });
     setSetup(result.recipe);
     history.replaceState(history.state, "", bookingPath(id, next.id, result.recipe.id));
@@ -265,7 +268,7 @@ export function Booking({ data, navigate }: View) {
                 ? "Active identity pack required"
                 : "Approve a portrait first"
               : preview
-                ? "Preview only · Identity uncalibrated"
+                ? person.previewThreshold != null ? `Preview only · Face threshold ${person.previewThreshold.toFixed(3)}` : "Preview only · Identity uncalibrated"
                 : board.simulation
                   ? "Simulation"
                   : "Identity calibrated"}
@@ -317,6 +320,19 @@ export function Booking({ data, navigate }: View) {
               {!life && (platform.toLowerCase() === "instagram" ? "4:5 portrait · " : "9:16 vertical · ")}
               {selected?.description}
             </small>
+            {!life && !board.simulation && (objects.length > 0 || propId) && (
+              <div className="va-pair">
+                <label>Object reference
+                  <select value={propId} onChange={event=>{setPropId(event.target.value); setPropDescription("");}}>
+                    <option value="">None</option>
+                    {objects.map(r=><option key={r.id} value={r.id}>{r.original_name}</option>)}
+                  </select>
+                </label>
+                {propId && <label>Keep consistent
+                  <input value={propDescription} onChange={e=>setPropDescription(e.target.value)} maxLength={300} placeholder="Shape, material, key details" />
+                </label>}
+              </div>
+            )}
             <details>
               <summary>Creative direction</summary>
               <label>
@@ -344,7 +360,7 @@ export function Booking({ data, navigate }: View) {
             <button
               className="va-primary"
               disabled={
-                unavailable || busy || started || !scene.trim() || !goal.trim() || (!!setup && !engine)
+                unavailable || (!!propId && (!propDescription.trim() || !objects.some(r=>r.id===propId))) || busy || started || !scene.trim() || !goal.trim() || (!!setup && !engine)
               }
               onClick={() => run(setup ? generate : prepare)}
             >
