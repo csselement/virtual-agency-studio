@@ -145,7 +145,9 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   const identityHold =
     board.enforceIdentity &&
     (a?.identity_gate_status !== "passed" || a.generation_manifest?.bodyReviewOnly === true);
+  const failedMatch = a?.identity_gate_status?.startsWith("failed");
   const reconsider =
+    failedMatch ||
     /regenerat|reject|fix|revise/i.test(analysis?.recommended_action ?? "") ||
     a?.identity_gate_status === "failed";
   const reviewShot = (status: string) => postJson(base + "/review", { status, reason });
@@ -194,7 +196,9 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           <>
             {analysis ? (
               <>
-                {!identityHold && <strong>{analysis.recommended_action?.replaceAll("_", " ")}</strong>}
+                {!identityHold && !failedMatch && (
+                  <strong>{analysis.recommended_action?.replaceAll("_", " ")}</strong>
+                )}
                 <p>{analysis.summary || analysis.identity_notes}</p>
                 <small>
                   Visual similarity · {analysis.identity_match?.replaceAll("_", " ") ?? "Unchecked"}
@@ -216,6 +220,11 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                 )}
               </>
             ) : null}
+            {failedMatch && !identityHold && (
+              <div className="va-note">
+                Identity check failed. Compare this shot with the reference before deciding.
+              </div>
+            )}
             {identityHold && <div className="va-note">Approval requires a verified identity match.</div>}
             <label>
               Review note
@@ -253,9 +262,11 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
               )}
               <button
                 className={reconsider ? "va-primary" : ""}
-                onClick={() => submit(() => reviewShot("rejected_quality"), back)}
+                onClick={() =>
+                  submit(() => reviewShot(failedMatch ? "rejected_identity_drift" : "rejected_quality"), back)
+                }
               >
-                Reject shot
+                {failedMatch ? "Reject identity drift" : "Reject shot"}
               </button>
             </div>
             {a.prompt_recipe_id && analysis && (

@@ -1433,3 +1433,24 @@ body,
     justify-content: flex-start;
   }
 }
+
+.va-booking-group + .va-booking-group {
+  border-top: 1px solid var(--line);
+}
+.va-booking-group details {
+  padding: 0 18px 14px;
+}
+.va-booking-group summary {
+  font-size: 13px;
+  color: var(--muted);
+}
+.va-shell .life-mode-badge {
+  width: fit-content;
+  justify-self: end;
+}
+.va-shell .life-workbench {
+  align-items: start;
+}
+.va-shell .va-row .va-tag {
+  white-space: normal;
+}

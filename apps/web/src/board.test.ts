@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decisions, resolveBooking, livePosts, type Board } from "./board";
+import { groupBookings, decisions, resolveBooking, livePosts, type Board } from "./board";
 import type { AppData } from "./App";
 const board = {
   people: [
@@ -14,6 +14,21 @@ const board = {
   events: [],
 } as unknown as Board;
 describe("Agency workspace", () => {
+  it("groups repeated Life bookings by scene and talent while retaining all versions", () => {
+    const briefs = [
+      { id: "latest", character_id: "a" },
+      { id: "x", character_id: "a" },
+      { id: "other", character_id: "b" },
+    ];
+    const recipes = briefs.map((b) => ({
+      ...board.recipes[0],
+      content_brief_id: b.id,
+      character_id: b.character_id,
+    }));
+    expect(groupBookings({ ...board, briefs, recipes } as Board).map((rows) => rows.map((row) => row.id))).toEqual(
+      [["latest", "x"], ["other"]],
+    );
+  });
   it("keeps a Life scene with its recipe and rejects mixed identities or stale links", () => {
     const link = { characterId: "a", briefId: "x", recipeId: "r" };
     expect(resolveBooking(board, link)?.recipe?.experience_scene_id).toBe("scene");

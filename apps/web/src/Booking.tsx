@@ -10,7 +10,19 @@ import {
   type ActivityCandidate,
   type ImageAsset,
 } from "./App";
-import { briefPath, bookingPath, portrait, nameOf, resolveBooking, short, when, shot, type View } from "./board";
+import {
+  briefTitle,
+  groupBookings,
+  briefPath,
+  bookingPath,
+  portrait,
+  nameOf,
+  resolveBooking,
+  short,
+  when,
+  shot,
+  type View,
+} from "./board";
 
 export function Booking({ data, navigate }: View) {
   const route = readPromptRouteState();
@@ -90,17 +102,36 @@ export function Booking({ data, navigate }: View) {
                       <ArrowRight />
                     </button>
                   ))
-                : board.briefs.map((b) => (
-                    <button key={b.id} className="va-row" onClick={() => navigate(briefPath(board, b))}>
-                      {portrait(data, b.character_id) && <img src={portrait(data, b.character_id)!} alt="" />}
-                      <div>
-                        <strong>{short(b.visual_direction || b.goal, 72)}</strong>
-                        <small>
-                          {nameOf(data, b.character_id)} · {b.platform_targets} · {when(b.created_at)}
-                        </small>
-                      </div>
-                      <ArrowRight />
-                    </button>
+                : groupBookings(board).map(([b, ...older]) => (
+                    <div key={b.id} className="va-booking-group">
+                      <button className="va-row" onClick={() => navigate(briefPath(board, b))}>
+                        {portrait(data, b.character_id) && <img src={portrait(data, b.character_id)!} alt="" />}
+                        <div>
+                          <strong>{short(briefTitle(b), 72)}</strong>
+                          <small>
+                            {nameOf(data, b.character_id)} · {b.platform_targets} · {when(b.created_at)}
+                          </small>
+                        </div>
+                        <ArrowRight />
+                      </button>
+                      {older.length > 0 && (
+                        <details>
+                          <summary>
+                            {older.length} earlier {older.length === 1 ? "version" : "versions"}
+                          </summary>
+                          {older.map((prev) => (
+                            <button
+                              className="va-row"
+                              key={prev.id}
+                              onClick={() => navigate(briefPath(board, prev))}
+                            >
+                              {prev.platform_targets} · {when(prev.created_at)}
+                              <ArrowRight />
+                            </button>
+                          ))}
+                        </details>
+                      )}
+                    </div>
                   ))}
               {!data.characters.length ? (
                 <button className="va-row" onClick={() => navigate("/create")}>
@@ -244,7 +275,9 @@ export function Booking({ data, navigate }: View) {
               <label>
                 Photography
                 <select value={profile} onChange={(e) => setProfile(e.target.value)}>
-                  <option value="">Studio default</option>
+                  <option value="">
+                    {life && !profile ? "Original setup · no profile saved" : "Studio default"}
+                  </option>
                   {profiles
                     .filter((p) => p.status === "active" || p.id === profile)
                     .map((p) => (

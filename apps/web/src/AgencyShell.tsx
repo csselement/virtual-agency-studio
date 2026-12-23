@@ -22,7 +22,20 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react";
 import { workModeActive, displayModelName, runTypeLabel } from "./App";
-import { briefPath, decisions, decisionPath, portrait, shot, when, nameOf, short, type View } from "./board";
+import {
+  groupBookings,
+  briefTitle,
+  blockedShot,
+  briefPath,
+  decisions,
+  decisionPath,
+  portrait,
+  shot,
+  when,
+  nameOf,
+  short,
+  type View,
+} from "./board";
 const menu = [
   ["command", "Today", "/", CalendarBlank],
   ["talent", "Talent", "/talent", Users],
@@ -242,8 +255,11 @@ export function Today({ data, navigate, loading }: View & { loading: boolean; er
   const newJob = data.characters.length ? "/prompt-studio?new=1" : "/create";
   const head = pending[0],
     talent = first?.talentName;
-  const call =
-    first?.type === "social_package"
+  const nextPost = board.drafts.find((d) => d.id === first?.technicalSource.draftId);
+  const issue = nextPost ? blockedShot(nextPost, board) : "";
+  const call = issue
+    ? "Review post"
+    : first?.type === "social_package"
       ? first.statusLabel
       : first?.type === "portfolio_candidate"
         ? "Review shot"
@@ -284,8 +300,8 @@ export function Today({ data, navigate, loading }: View & { loading: boolean; er
           </p>
         </div>
         <div className="va-next">
-          <small>{head ? "Up next" : story ? "Current story" : "Workspace"}</small>
-          <strong>{head?.title ?? story?.title ?? "Creative work"}</strong>
+          <small>{head ? (issue ? "Blocked" : "Up next") : story ? "Current story" : "Workspace"}</small>
+          <strong>{issue || (head?.title ?? story?.title ?? "Creative work")}</strong>
           <button
             onClick={() => navigate(head?.url ?? (story ? "/characters/" + story.character_id + "/life" : newJob))}
           >
@@ -338,15 +354,20 @@ export function Today({ data, navigate, loading }: View & { loading: boolean; er
               View all <ArrowRight />
             </button>
           </div>
-          {board.briefs.slice(0, 3).map((b) => (
-            <button className="va-row" key={b.id} onClick={() => navigate(briefPath(board, b))}>
-              <div>
-                <strong>{nameOf(data, b.character_id)}</strong>
-                <small>{short(b.visual_direction || b.goal, 56)}</small>
-              </div>
-              <CaretRight />
-            </button>
-          ))}
+          {groupBookings(board)
+            .slice(0, 3)
+            .map(([b, ...older]) => (
+              <button className="va-row" key={b.id} onClick={() => navigate(briefPath(board, b))}>
+                <div>
+                  <strong>{nameOf(data, b.character_id)}</strong>
+                  <small>
+                    {short(briefTitle(b), 48)}
+                    {older.length > 0 ? ` · ${older.length + 1} versions` : ""}
+                  </small>
+                </div>
+                <CaretRight />
+              </button>
+            ))}
           {!board.briefs.length && <p>No bookings yet.</p>}
           <div className="va-section">
             <h2>Life</h2>

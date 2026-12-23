@@ -142,7 +142,11 @@ const formatDate = (value?: string | null) =>
       }).format(new Date(value))
     : "Not set";
 const pct = (value: number | undefined) => `${Math.round((value ?? 0) * 100)}%`;
-const titleCase = (value: string) => value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+const titleCase = (value: string) =>
+  value
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(`${baseUrl()}${path}`, {
@@ -545,8 +549,10 @@ export function LifePage({
                             r.experience_scene_id === scene.id &&
                             r.character_id === characterId &&
                             r.content_brief_id &&
-                            r.photography_profile_id === selectedProfile?.id,
+                            (r.photography_profile_id === selectedProfile?.id ||
+                              (!scene.photographyProfileId && !r.photography_profile_id)),
                         );
+                        const original = !!existing && !existing.photography_profile_id;
                         const open = ["approved", "producing"].includes(experience.status);
                         const chosen = evidence[experience.id] ?? [];
                         return (
@@ -561,20 +567,27 @@ export function LifePage({
                               <label className="life-scene-photography">
                                 Photography
                                 <select
-                                  value={selectedProfile.id}
+                                  value={original ? "" : selectedProfile.id}
                                   disabled={pending !== null}
                                   onChange={(event) => void updateScenePhotography(scene.id, event.target.value)}
                                 >
+                                  {original && (
+                                    <option value="" disabled>
+                                      Original setup · no profile saved
+                                    </option>
+                                  )}
                                   {photographyProfiles.map((profile) => (
                                     <option key={profile.id} value={profile.id}>
                                       {profile.name}
                                     </option>
                                   ))}
                                 </select>
-                                <small>
-                                  {selectedProfile.capture.cameraModel} · {selectedProfile.capture.focalLengthMm}mm
-                                  · f/{selectedProfile.capture.aperture}
-                                </small>
+                                {!original && (
+                                  <small>
+                                    {selectedProfile.capture.cameraModel} · {selectedProfile.capture.focalLengthMm}
+                                    mm · f/{selectedProfile.capture.aperture}
+                                  </small>
+                                )}
                               </label>
                             )}
                             {scene.assets

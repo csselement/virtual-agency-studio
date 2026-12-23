@@ -105,8 +105,14 @@ export function decisions(data: AppData) {
       if (a)
         return {
           ...p,
-          title: (prefix || "Portfolio") + " · Take " + take,
-          statusLabel: a.latestAnalysis ? "Select shot" : "Check quality",
+          title: prefix
+            ? prefix + " · Take " + take
+            : short(a.latestAnalysis?.alt_text, 60) || "Shot · " + when(a.created_at),
+          statusLabel: a.identity_gate_status?.startsWith("failed")
+            ? "Check identity"
+            : a.latestAnalysis
+              ? "Select shot"
+              : "Check quality",
         };
       if (p.type === "career_direction") {
         const change = board.people
@@ -125,6 +131,31 @@ export function decisions(data: AppData) {
               : "Review production",
       };
     });
+}
+export function groupBookings(board: Board) {
+  const latest = new Map<string, PromptRecipe>();
+  for (const recipe of board.recipes)
+    if (recipe.content_brief_id && !latest.has(recipe.content_brief_id))
+      latest.set(recipe.content_brief_id, recipe);
+  const groups = new Map<string, ContentBrief[]>();
+  for (const brief of board.briefs) {
+    const recipe = latest.get(brief.id);
+    const key =
+      recipe?.experience_scene_id && recipe.character_id === brief.character_id
+        ? `${brief.character_id}/${recipe.experience_scene_id}`
+        : brief.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(brief);
+  }
+  return [...groups.values()];
+}
+export function briefTitle(b: ContentBrief) {
+  const title =
+    b.goal?.match(/^Document (.+) as one coherent lived experience\.?$/)?.[1] ||
+    b.visual_direction ||
+    b.goal ||
+    "Untitled booking";
+  return title.charAt(0).toUpperCase() + title.slice(1);
 }
 export function briefPath(board: Board, b: ContentBrief) {
   const recipe = board.recipes.find((r) => r.content_brief_id === b.id && r.character_id === b.character_id);
