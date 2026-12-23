@@ -381,6 +381,7 @@ interface AssetAnalysis {
 }
 
 interface ImageAsset {
+  updated_at?: string;
   eligibleForPost?: boolean;
   id: string;
   character_id: string | null;

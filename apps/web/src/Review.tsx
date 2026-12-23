@@ -1,5 +1,6 @@
+import { checkShot, useShotCheck } from "./shotChecks";
 import { apiBaseUrl } from "./App";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ArrowRight, CaretLeft } from "@phosphor-icons/react";
 import {
   postJson,
@@ -42,8 +43,8 @@ export function Review({ data, navigate }: View) {
   const current = item ? visible.find((p) => p.id === item) : visible[0];
   const back = type === "all" ? "/review" : "/review?type=" + type;
   useEffect(() => {
-    document.querySelector(".va-list [aria-current]")?.scrollIntoView({ block: "nearest" });
-  }, [item, type]);
+    if (item) document.querySelector(".va-list [aria-current]")?.scrollIntoView({ block: "nearest" });
+  }, [item, type, current?.id]);
   if (!data.board) return <p>Loading review…</p>;
   return (
     <section className={"va-page va-review" + (item ? " is-detail" : "")}>
@@ -116,6 +117,14 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [reason, setReason] = useState("");
+  const [retaking, setRetaking] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const submit: Submit = async (action, to) => {
     if (busy) return;
     setError("");
@@ -123,11 +132,12 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
     try {
       await action();
       refresh();
-      if (to) navigate(to);
+      if (to && mounted.current) navigate(to);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      setRetaking(false);
     }
   };
   const { draftId, assetId, proposalId, runId } = p.technicalSource;
@@ -140,19 +150,40 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   const run = data.runs.find((r) => r.id === runId);
   const base = "/api/assets/" + assetId,
     profile = "/characters/" + p.talentId;
-  const library=a?.generation_manifest?.continuity as {id:string;category:string;name:string;description:string}[]|undefined;
-  const prop = a?.generation_manifest?.prop as {id:string;description:string} | undefined;
-  const propUrl = prop && apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + prop.id + "/file";
+  const library = a?.generation_manifest?.continuity as
+    { id: string; category: string; name: string; description: string }[] | undefined;
+  const prop = a?.generation_manifest?.prop as { id: string; description: string } | undefined;
+  const propUrl =
+    prop && apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + prop.id + "/file";
   const source = (a?.generation_manifest?.referenceImages as { id: string }[] | undefined)?.[0];
   const reference = source
     ? apiBaseUrl() + "/api/characters/" + p.talentId + "/reference-images/" + source.id + "/file"
     : portrait(data, p.talentId);
-  const analysis = a?.latestAnalysis;
+  const check = useShotCheck(a?.id);
+  const checking =
+    check?.pending ||
+    (a?.identity_gate_status === "checking" &&
+      !!a.updated_at &&
+      Date.now() - Date.parse(a.updated_at) < 240000);
+  const recipe =
+    a && board.recipes.find((r) => r.id === a.prompt_recipe_id && r.character_id === a.character_id);
+  const shotBrief =
+    recipe &&
+    board.briefs.find((b) => b.id === recipe.content_brief_id && b.character_id === a?.character_id);
+  const editPath =
+    a?.character_id && recipe && shotBrief ? bookingPath(a.character_id, shotBrief.id, recipe.id) : "";
+  const analysis =
+    checking || check?.error || a?.identity_gate_status === "review_unavailable"
+      ? undefined
+      : a?.latestAnalysis;
   const blocked = d ? blockedShot(d, board) : "";
   const brief = board.briefs.find((b) => b.id === d?.content_brief_id && b.character_id === d.character_id);
   const identityHold = !a?.eligibleForPost;
   const failedMatch = a?.identity_gate_status === "failed_face";
-  const retry = analysis?.recommended_action === "retry_check";
+  const retry =
+    !!check?.error ||
+    a?.identity_gate_status === "review_unavailable" ||
+    analysis?.recommended_action === "retry_check";
   const frame = a?.generation_manifest?.frame as { width: number; height: number } | undefined;
   const reconsider =
     failedMatch ||
@@ -172,7 +203,14 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
   return (
     <article className="va-panel va-padding">
       <small>{[p.talentName, when(p.createdAt)].filter(Boolean).join(" · ")}</small>
-      <h2>{p.title}</h2>
+      <div className="shot-heading">
+        <h2>{p.title}</h2>
+        {!d && editPath && (
+          <button onClick={() => navigate(editPath)} disabled={busy}>
+            {recipe?.experience_scene_id ? "View booking" : "Edit booking"}
+          </button>
+        )}
+      </div>
       {blocked && d && (
         <div className="va-note">
           <strong>{blocked}</strong>
@@ -184,7 +222,7 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           </div>
         </div>
       )}
-      <fieldset disabled={busy} className="va-fields">
+      <fieldset disabled={busy || !!checking} className="va-fields">
         {a && (
           <div className={!d && reference ? "va-preview va-compare" : "va-preview"}>
             <a href={shot(a.id)} target="_blank" rel="noreferrer">
@@ -203,25 +241,92 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
           <Post d={d} submit={submit} back={back} blocked={!!blocked} />
         ) : a ? (
           <>
-            {library?.some(e=>e.category!=="prop") ? library.map(entry=>{
-              const check=analysis?.raw?.visualQa?.metadata?.checks?.[entry.category];
-              return <a key={entry.category} className="va-prop-detail" href={apiBaseUrl()+"/api/characters/"+p.talentId+"/reference-images/"+entry.id+"/file"} target="_blank" rel="noreferrer">
-                <img className="va-prop-image" src={apiBaseUrl()+"/api/characters/"+p.talentId+"/reference-images/"+entry.id+"/file"} alt={entry.category}/>
-                <div><strong>{entry.name}{check ? " · "+check.verdict : ""}</strong><small>{check?.note ?? entry.description}</small></div>
-              </a>;
-            }) : prop && propUrl && <a className="va-actions" href={propUrl} target="_blank" rel="noreferrer">
-              <img width="56" src={propUrl} alt="Object reference" /><small>{prop.description}</small>
-            </a>}
-            {analysis ? (
+            <div className="shot-checks" role="status">
+              <strong>
+                {checking
+                  ? "Checking face, quality and references…"
+                  : retry
+                    ? "Check incomplete"
+                    : !analysis
+                      ? "Not checked"
+                      : failedMatch
+                        ? "Face check failed"
+                        : a.identity_gate_status === "failed_quality"
+                          ? "Quality check failed"
+                          : identityHold
+                            ? analysis.identity_match === "within_threshold"
+                              ? "Face matched · Preview only"
+                              : "Preview only"
+                            : "Ready for review"}
+              </strong>
+              {check?.error && <small>{check.error}</small>}
+              {analysis && !retry && (
+                <>
+                  {analysis.summary && analysis.summary !== "Face check failed" && (
+                    <small>{analysis.summary}</small>
+                  )}
+                  <small>{analysis.identity_notes}</small>
+                  {identityHold && !failedMatch && a.identity_gate_status !== "failed_quality" && (
+                    <small>
+                      {a.generation_manifest?.previewOnly
+                        ? "Preview identity pack · Posting disabled"
+                        : "Post approval requires verified identity and quality."}
+                    </small>
+                  )}
+                </>
+              )}
+            </div>
+            {library?.length ? (
+              <div className="shot-references">
+                {library.map((entry) => {
+                  const check = analysis?.raw?.visualQa?.metadata?.checks?.[entry.category];
+                  return (
+                    <details key={entry.category}>
+                      <summary>
+                        <img
+                          src={
+                            apiBaseUrl() +
+                            "/api/characters/" +
+                            p.talentId +
+                            "/reference-images/" +
+                            entry.id +
+                            "/file"
+                          }
+                          alt=""
+                        />
+                        <span>{entry.name}</span>
+                        {check && <small data-verdict={check.verdict}>{check.verdict}</small>}
+                      </summary>
+                      <p>{check?.note || entry.description}</p>
+                      <a
+                        href={
+                          apiBaseUrl() +
+                          "/api/characters/" +
+                          p.talentId +
+                          "/reference-images/" +
+                          entry.id +
+                          "/file"
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open reference
+                      </a>
+                    </details>
+                  );
+                })}
+              </div>
+            ) : (
+              prop &&
+              propUrl && (
+                <a className="va-actions" href={propUrl} target="_blank" rel="noreferrer">
+                  <img width="56" src={propUrl} alt="Object reference" />
+                  <small>{prop.description}</small>
+                </a>
+              )
+            )}
+            {analysis && !retry && (
               <>
-                {!identityHold && !failedMatch && (
-                  <strong>{analysis.recommended_action?.replaceAll("_", " ")}</strong>
-                )}
-                <strong>{analysis.summary}</strong>
-                <small>{analysis.identity_notes}</small>
-                {analysis.provider === "comfy-qwen3-vl" && (
-                  <small>Visual review · Qwen VL &nbsp; / &nbsp; Face check · SFace</small>
-                )}
                 {!!analysis.quality_issues.length && (
                   <ul>
                     {analysis.quality_issues.map((s, i) => (
@@ -236,81 +341,88 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
                   </details>
                 )}
               </>
-            ) : null}
-            {identityHold && (
-              <div className="va-note">
-                {failedMatch
-                  ? "Face check failed"
-                  : a.identity_gate_status === "failed_quality"
-                    ? "Quality check failed"
-                    : a.generation_manifest?.previewOnly
-                      ? a.generation_manifest.faceThreshold != null ? "Preview only · Pack pending activation" : "Preview only · Identity uncalibrated"
-                      : "Post approval requires verified identity and quality."}
-              </div>
             )}
-            <label>
-              Review note
-              <input value={reason} onChange={(e) => setReason(e.target.value)} />
-            </label>
-            <div className="va-actions">
-              <button
-                className={!analysis || retry ? "va-primary" : ""}
-                onClick={() => submit(() => postJson(base + "/analyze", {}))}
-              >
-                {retry ? "Retry check" : analysis ? "Recheck" : "Check quality"}
-              </button>
-              {!analysis && a.provider === "comfyui-cloud-image-generation" && (
-                <small>Comfy Cloud review · Local face check</small>
-              )}
-              {analysis && !identityHold && (
-                <>
+            {!checking && (
+              <>
+                {analysis && !retry && (
+                  <details>
+                    <summary>Decision note</summary>
+                    <input
+                      aria-label="Review note"
+                      placeholder="Saved with approval or rejection"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </details>
+                )}
+                <div className="va-actions">
+                  {analysis && !identityHold && !retry && (
+                    <>
+                      <button
+                        className={reconsider ? "" : "va-primary"}
+                        onClick={() =>
+                          submit(async () => {
+                            await reviewShot("approved_post_asset");
+                            const { draft } = await postJson<{ draft: Draft }>(base + "/create-draft", {});
+                            navigate("/review?item=social:" + draft.id);
+                          })
+                        }
+                      >
+                        Approve for post
+                      </button>
+                      <button onClick={() => submit(() => reviewShot("approved_reference"), back)}>
+                        Keep as reference
+                      </button>
+                    </>
+                  )}
+                  {a.prompt_recipe_id && analysis && !retry && (
+                    <button
+                      className={identityHold ? "va-primary" : ""}
+                      onClick={() =>
+                        submit(async () => {
+                          setRetaking(true);
+                          const result = await postJson<{ asset?: { id: string }; error?: string }>(
+                            base + "/regenerate",
+                            {},
+                          );
+                          if (!result.asset) throw Error(result.error || "No shot was returned.");
+                          void checkShot(result.asset.id);
+                          if (mounted.current) navigate("/review?item=portfolio:" + result.asset.id);
+                        })
+                      }
+                    >
+                      {retaking
+                        ? "Generating image…"
+                        : analysis.suggested_prompt_fixes.length
+                          ? "Generate with changes & check"
+                          : "Generate & check another take"}
+                    </button>
+                  )}
                   <button
-                    disabled={identityHold}
-                    className={reconsider ? "" : "va-primary"}
+                    className={!analysis || retry ? "va-primary" : ""}
+                    onClick={() => void checkShot(a.id)}
+                  >
+                    {retry ? "Retry check" : analysis ? "Recheck" : "Check quality"}
+                  </button>
+                  <button
                     onClick={() =>
-                      submit(async () => {
-                        await reviewShot("approved_post_asset");
-                        const { draft } = await postJson<{ draft: Draft }>(base + "/create-draft", {});
-                        navigate("/review?item=social:" + draft.id);
-                      })
+                      submit(
+                        () => reviewShot(failedMatch ? "rejected_identity_drift" : "rejected_quality"),
+                        back,
+                      )
                     }
                   >
-                    Approve for post
+                    {failedMatch ? "Reject identity drift" : "Reject shot"}
                   </button>
-                  <button
-                    disabled={identityHold}
-                    onClick={() => submit(() => reviewShot("approved_reference"), back)}
-                  >
-                    Keep as reference
-                  </button>
-                </>
-              )}
-              <button
-                className={reconsider ? "va-primary" : ""}
-                onClick={() =>
-                  submit(() => reviewShot(failedMatch ? "rejected_identity_drift" : "rejected_quality"), back)
-                }
-              >
-                {failedMatch ? "Reject identity drift" : "Reject shot"}
-              </button>
-            </div>
-            {a.prompt_recipe_id && analysis && (
-              <details>
-                <summary>Another take</summary>
-                <button
-                  onClick={() =>
-                    submit(async () => {
-                      const result = await postJson<{ asset: { id: string } }>(base + "/regenerate", {});
-                      navigate("/library?characterId=" + a.character_id + "&shot=" + result.asset.id);
-                    })
-                  }
-                >
-                  {analysis.suggested_prompt_fixes.length
-                    ? "Generate with suggested changes"
-                    : "Generate another take"}
-                </button>
-              </details>
+                </div>
+              </>
             )}
+            <div className="va-actions">
+              <button onClick={() => navigate("/library?characterId=" + a.character_id + "&shot=" + a.id)}>
+                View in portfolio
+              </button>
+              {runId && <button onClick={() => navigate("/runs/" + runId)}>Production log</button>}
+            </div>
           </>
         ) : proposal ? (
           <>
@@ -363,13 +475,13 @@ function Decision({ p, data, navigate, back }: View & { p: Packet; back: string 
             <button onClick={() => navigate(profile + "/life")}>View experience in Life</button>
           </div>
         )}
-        {runId && (
+        {runId && (!a || !!d) && (
           <div>
             <button onClick={() => navigate("/runs/" + runId)}>Production log</button>
           </div>
         )}
       </fieldset>
-      {busy && <p role="status">Working…</p>}
+      {busy && <p role="status">{retaking ? "Generating another take…" : "Saving decision…"}</p>}
       {error && <p role="alert">{error}</p>}
     </article>
   );

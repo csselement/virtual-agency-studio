@@ -1,5 +1,6 @@
 import { categories, labels, itemCategory, occasionalItem, type Category } from "./Props";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { checkShot } from "./shotChecks";
 import { ArrowRight, Plus, CaretLeft } from "@phosphor-icons/react";
 import {
   apiBaseUrl,
@@ -28,8 +29,16 @@ import {
 export function Booking({ data, navigate }: View) {
   const route = readPromptRouteState();
   const board = data.board;
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const [phase, setPhase] = useState<"saving" | "generating" | "ideas" | "">("");
+  const busy = !!phase;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [error, setError] = useState("");
   const [ideas, setIdeas] = useState<ActivityCandidate[]>([]);
   const [engine, setEngine] = useState("");
   const [profiles, setProfiles] = useState<
@@ -37,10 +46,16 @@ export function Booking({ data, navigate }: View) {
   >([]);
   const current = board ? resolveBooking(board, route) : null;
   const { person, brief, recipe } = current ?? {};
-  const objects = person?.referenceImages.filter(r => r.role === "prop" && r.status !== "rejected" && r.item?.mode!=="archived") ?? [];
-  const [choices,setChoices]=useState<Record<string,string>>(()=>Object.fromEntries(
-    categories.map(k=>[k,recipe ? recipe.generationSettings?.[k+"Id"] ?? "" : "auto"])));
-  const [overrides,setOverrides]=useState<Record<string,string>>(()=>recipe?.generationSettings ?? {});
+  const objects =
+    person?.referenceImages.filter(
+      (r) => r.role === "prop" && r.status !== "rejected" && r.item?.mode !== "archived",
+    ) ?? [];
+  const [choices, setChoices] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      categories.map((k) => [k, recipe ? (recipe.generationSettings?.[k + "Id"] ?? "") : "auto"]),
+    ),
+  );
+  const [overrides, setOverrides] = useState<Record<string, string>>(() => recipe?.generationSettings ?? {});
   const [scene, setScene] = useState(brief?.visual_direction ?? "");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(10);
@@ -55,6 +70,7 @@ export function Booking({ data, navigate }: View) {
   const [saved, setSaved] = useState<ContentBrief | undefined>(brief);
   const [setup, setSetup] = useState<PromptRecipe | undefined>(recipe);
   const [problemRun, setProblemRun] = useState("");
+  const rootBrief = useRef(recipe?.generationSettings?.bookingRoot || brief?.id);
   const [started, setStarted] = useState(false);
   const life = !!recipe?.experience_scene_id;
   useEffect(() => {
@@ -65,20 +81,23 @@ export function Booking({ data, navigate }: View) {
       if (!res.ok) throw Error("Unable to load booking settings.");
       return res.json();
     };
-    Promise.all([
-      get("photography-profiles"),
-      get("settings/providers"),
-      get("activity-candidates?characterId=" + person.id),
-    ])
-      .then(([p, s, a]) => {
+    // Ideas are optional. They must not delay or block the camera and generation controls.
+    get("activity-candidates?characterId=" + person.id)
+      .then((a) => {
+        if (!controller.signal.aborted) setIdeas(a.candidates);
+      })
+      .catch(() => {});
+    Promise.all([get("photography-profiles"), get("settings/providers")])
+      .then(([p, s]) => {
         if (controller.signal.aborted) return;
         setProfiles(p.profiles);
         setEngine(
           s.settings.mockProviders
             ? "Mock provider"
-            : s.settings.defaultImageGenerationProvider + " · live routing",
+            : (s.settings.defaultImageGenerationProvider === "comfyui-cloud"
+                ? "ComfyUI Cloud"
+                : s.settings.defaultImageGenerationProvider) + " · Live",
         );
-        setIdeas(a.candidates);
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
@@ -89,7 +108,10 @@ export function Booking({ data, navigate }: View) {
   if (!person) {
     const adding = new URLSearchParams(location.search).has("new");
     const matches = groupBookings(board).filter(([b]) =>
-      [nameOf(data, b.character_id), briefTitle(b), b.platform_targets, b.visual_direction, b.goal].join(" ").toLowerCase().includes(query.trim().toLowerCase())
+      [nameOf(data, b.character_id), briefTitle(b), b.platform_targets, b.visual_direction, b.goal]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
     );
     return (
       <section className="va-page">
@@ -110,9 +132,19 @@ export function Booking({ data, navigate }: View) {
         <div className="va-columns">
           <div>
             <h2>{adding ? "Choose talent" : "Recent bookings"}</h2>
-            {!adding && board.briefs.length > 0 && <input className="booking-search" type="search" aria-label="Search bookings"
-              placeholder="Search by talent, direction or platform" value={query}
-              onChange={event => { setQuery(event.target.value); setLimit(10); }} />}
+            {!adding && board.briefs.length > 0 && (
+              <input
+                className="booking-search"
+                type="search"
+                aria-label="Search bookings"
+                placeholder="Search by talent, direction or platform"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setLimit(10);
+                }}
+              />
+            )}
             <div className="va-panel">
               {adding
                 ? data.characters.map((c) => (
@@ -155,10 +187,16 @@ export function Booking({ data, navigate }: View) {
                       )}
                     </div>
                   ))}
-              {!adding && matches.length > limit && <button className="va-row" onClick={() => setLimit(limit + 10)}>
-                Show more bookings ({matches.length - limit} remaining)
-              </button>}
-              {!adding && board.briefs.length > 0 && matches.length === 0 && <p role="status" className="va-padding">No matching bookings.</p>}
+              {!adding && matches.length > limit && (
+                <button className="va-row" onClick={() => setLimit(limit + 10)}>
+                  Show more bookings ({matches.length - limit} remaining)
+                </button>
+              )}
+              {!adding && board.briefs.length > 0 && matches.length === 0 && (
+                <p role="status" className="va-padding">
+                  No matching bookings.
+                </p>
+              )}
               {!data.characters.length ? (
                 <button className="va-row" onClick={() => navigate("/create")}>
                   Add talent <ArrowRight />
@@ -188,26 +226,30 @@ export function Booking({ data, navigate }: View) {
     );
   }
   const id = person.id;
-  const selections=categories.map(category=>{
-    const items=objects.filter(r=>itemCategory(r)===category);
-    const choice=choices[category];
-    const automatic=!life && !board.simulation && choice==="auto" ? occasionalItem(items,scene,board.assets,id,category) : undefined;
-    const selectedId=choice==="auto" ? automatic?.id ?? "" : choice;
-    const item=items.find(r=>r.id===selectedId);
-    const description=overrides[category+"Description"] ?? item?.item?.details ?? "";
-    return {category,items,choice,automatic,selectedId,item,description};
+  const selections = categories.map((category) => {
+    const items = objects.filter((r) => itemCategory(r) === category);
+    const choice = choices[category];
+    const automatic =
+      !life && !board.simulation && choice === "auto"
+        ? occasionalItem(items, scene, board.assets, id, category)
+        : undefined;
+    const selectedId = choice === "auto" ? (automatic?.id ?? "") : choice;
+    const item = items.find((r) => r.id === selectedId);
+    const description = overrides[category + "Description"] ?? item?.item?.details ?? "";
+    return { category, items, choice, automatic, selectedId, item, description };
   });
-  const library:Record<string,string>={};
-  for (const {category,selectedId,description} of selections) if (selectedId) {
-    library[category+"Id"]=selectedId;
-    library[category+"Description"]=description;
-  }
-  function choose(category:Category,value:string,description?:string) {
-    setChoices(prev=>({...prev,[category]:value}));
-    setOverrides(prev=>{
-      const next={...prev};
-      if(description===undefined) delete next[category+"Description"];
-      else next[category+"Description"]=description;
+  const library: Record<string, string> = {};
+  for (const { category, selectedId, description } of selections)
+    if (selectedId) {
+      library[category + "Id"] = selectedId;
+      library[category + "Description"] = description;
+    }
+  function choose(category: Category, value: string, description?: string) {
+    setChoices((prev) => ({ ...prev, [category]: value }));
+    setOverrides((prev) => {
+      const next = { ...prev };
+      if (description === undefined) delete next[category + "Description"];
+      else next[category + "Description"] = description;
       return next;
     });
   }
@@ -217,16 +259,16 @@ export function Booking({ data, navigate }: View) {
     setProblemRun("");
     setStarted(false);
   };
-  const run = async (work: () => Promise<void>) => {
+  const run = async (work: () => Promise<unknown>, stage: "saving" | "generating" | "ideas" = "ideas") => {
     if (busy) return;
-    setBusy(true);
+    setPhase(stage);
     setError("");
     try {
       await work();
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setPhase("");
     }
   };
   async function prepare() {
@@ -235,7 +277,12 @@ export function Booking({ data, navigate }: View) {
       next = (
         await postJson<{ brief: ContentBrief }>("/api/content-briefs", {
           characterId: id,
-          goal: goal.trim(),
+          goal:
+            goal.trim() ||
+            scene
+              .trim()
+              .split(/[.!?]\s/)[0]
+              .slice(0, 120),
           activityCandidateId: candidate || null,
           contentPillar: pillar.trim() || "Editorial",
           visualDirection: scene.trim(),
@@ -245,6 +292,7 @@ export function Booking({ data, navigate }: View) {
         })
       ).brief;
       setSaved(next);
+      rootBrief.current ??= next.id;
     }
     const target = next.platform_targets || platform;
     const result = await postJson<{ recipe: PromptRecipe }>("/api/prompt-recipes/compose", {
@@ -252,27 +300,46 @@ export function Booking({ data, navigate }: View) {
       contentBriefId: next.id,
       platform: target,
       scene: next.visual_direction || scene,
-      generationSettings: { ...library, aspectRatio: target.toLowerCase() === "instagram" ? "4:5" : "9:16" },
+      photographyProfileId: profile || null,
+      generationSettings: {
+        ...library,
+        bookingRoot: rootBrief.current,
+        aspectRatio: target.toLowerCase() === "instagram" ? "4:5" : "9:16",
+      },
     });
-    setChoices(Object.fromEntries(selections.map(s=>[s.category,s.selectedId])));
+    setChoices(Object.fromEntries(selections.map((s) => [s.category, s.selectedId])));
     setOverrides(library);
     setSetup(result.recipe);
-    history.replaceState(history.state, "", bookingPath(id, next.id, result.recipe.id));
+    setGoal(next.goal ?? "");
+    setProfile(result.recipe.photography_profile_id ?? "");
+    if (mounted.current) history.replaceState(history.state, "", bookingPath(id, next.id, result.recipe.id));
     window.dispatchEvent(new Event("agency:refresh"));
+    return { recipe: result.recipe, brief: next };
   }
   async function generate() {
-    if (!setup || setup.character_id !== id || setup.content_brief_id !== saved?.id)
+    const target = setup ? { recipe: setup, brief: saved } : await prepare();
+    if (
+      !target.brief ||
+      target.recipe.character_id !== id ||
+      target.recipe.content_brief_id !== target.brief.id
+    )
       throw Error("Reopen this booking before generating.");
+    if (!mounted.current) return;
+    setProblemRun("");
+    setPhase("generating");
     const result = await postJson<{ asset?: ImageAsset; run: { id: string }; error?: string }>(
-      "/api/prompt-recipes/" + setup.id + "/generate-image",
+      "/api/prompt-recipes/" + target.recipe.id + "/generate-image",
       { characterId: id },
     );
     if (!result.asset) {
       setProblemRun(result.run.id);
       throw Error(result.error || "Production needs review.");
     }
-    setStarted(true);
-    navigate("/review?item=portfolio:" + result.asset.id);
+    void checkShot(result.asset.id);
+    if (mounted.current) {
+      setStarted(true);
+      navigate("/review?item=portfolio:" + result.asset.id);
+    }
   }
   const face = portrait(data, id);
   const preview = !person.calibrated && !board.simulation;
@@ -281,39 +348,48 @@ export function Booking({ data, navigate }: View) {
     (board.enforceIdentity ||
       !person.referenceImages.some((r) => r.role === "legacy_origin" && r.status === "approved"));
   const selected = profiles.find((p) => (profile ? p.id === profile : p.isDefault));
-  const images = board.assets.filter((a) => a.character_id === id && a.prompt_recipe_id === setup?.id);
+  const images = setup
+    ? board.assets.filter((a) => a.character_id === id && a.prompt_recipe_id === setup.id)
+    : [];
+  const revision = !saved && !!rootBrief.current;
+  const showLibrary = !life && !board.simulation && selections.some((s) => s.items.length || s.selectedId);
+  const invalid = selections.find((s) => s.selectedId && (!s.item || !s.description.trim()));
+  const missingCamera = !!profile && profiles.length > 0 && !selected;
+  const ready = !!scene.trim() && !invalid && !busy && !started && !missingCamera;
+  const locked = busy || life;
+  const activity =
+    phase === "saving" ? "Saving booking…" : phase === "generating" ? "Generating image…" : "Finding ideas…";
   return (
-    <section className="va-page">
+    <section className="va-page shoot">
       <header className="va-header">
-        <h1>{saved ? "Booking" : "New booking"}</h1>
+        <h1>{saved ? "Booking" : revision ? "Revised booking" : "New booking"}</h1>
         <button onClick={() => navigate("/prompt-studio")}>
           <CaretLeft /> Bookings
         </button>
       </header>
-      <div className="va-columns">
-        <article className="va-panel va-padding">
+      <div className="shoot-layout">
+        <article className="va-panel va-padding shoot-brief">
           <div className="va-person">
             {face && <img src={face} alt="" />}
             <div>
               <h2>{displayModelName(person.name)}</h2>
-              <small>{life ? "Approved Life scene" : saved ? "Saved brief" : "Shoot brief"}</small>
+              <small>
+                {life
+                  ? "Approved Life scene"
+                  : saved
+                    ? "Saved brief"
+                    : revision
+                      ? "Saves as a new version"
+                      : "Shoot brief"}
+              </small>
             </div>
-            <button disabled={busy} onClick={() => navigate("/prompt-studio?new=1")}>
-              Change talent
-            </button>
+            {!life && (
+              <button disabled={busy} onClick={() => navigate("/prompt-studio?new=1")}>
+                Change talent
+              </button>
+            )}
           </div>
-          <small>
-            {unavailable
-              ? board.enforceIdentity
-                ? "Active identity pack required"
-                : "Approve a portrait first"
-              : preview
-                ? person.previewThreshold != null ? `Preview only · Face threshold ${person.previewThreshold.toFixed(3)}` : "Preview only · Identity uncalibrated"
-                : board.simulation
-                  ? "Simulation"
-                  : "Identity calibrated"}
-          </small>
-          <fieldset disabled={life || busy} className="va-fields" onChange={invalidate}>
+          <fieldset disabled={locked} className="va-fields" onChange={invalidate}>
             <label>
               Scene
               <textarea
@@ -324,11 +400,11 @@ export function Booking({ data, navigate }: View) {
               />
             </label>
             <label>
-              Goal
+              Goal (optional)
               <input
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder="What should this shot communicate?"
+                placeholder="Short title or intention"
               />
             </label>
             <div className="va-pair">
@@ -342,7 +418,16 @@ export function Booking({ data, navigate }: View) {
               </label>
               <label>
                 Photography
-                <select value={profile} onChange={(e) => setProfile(e.target.value)}>
+                <select
+                  value={profile}
+                  disabled={!profiles.length}
+                  onChange={(e) => setProfile(e.target.value)}
+                >
+                  {profile && !profiles.some((p) => p.id === profile) && (
+                    <option value={profile}>
+                      {profiles.length ? "Unavailable profile" : "Loading profile…"}
+                    </option>
+                  )}
                   <option value="">
                     {life && !profile ? "Original setup · no profile saved" : "Studio default"}
                   </option>
@@ -356,29 +441,7 @@ export function Booking({ data, navigate }: View) {
                 </select>
               </label>
             </div>
-            <small>
-              {!life && (platform.toLowerCase() === "instagram" ? "4:5 portrait · " : "9:16 vertical · ")}
-              {selected?.description}
-            </small>
-            {!life && !board.simulation && selections.some(s=>s.items.length||s.selectedId) && <>
-              <div className="va-library-picks">
-                {selections.filter(s=>s.items.length||s.selectedId).map(({category,items,choice,automatic,selectedId,item})=>
-                  <label key={category}>{labels[category]}
-                    <select value={choice} onChange={e=>choose(category,e.target.value)}>
-                      <option value="auto">{automatic ? "Auto · "+automatic.item?.name : "Auto · None"}</option>
-                      <option value="">None</option>
-                      {selectedId && !item && <option value={selectedId}>Unavailable</option>}
-                      {items.map(r=><option key={r.id} value={r.id}>{r.item?.name ?? r.original_name}</option>)}
-                    </select>
-                  </label>)}
-              </div>
-              {selections.map(({category,item,description})=>item && <div key={category} className="va-prop-detail">
-                <img className="va-prop-image" src={apiBaseUrl()+"/api/characters/"+id+"/reference-images/"+item.id+"/file"} alt={item.item?.name ?? item.original_name}/>
-                <label>{item.item?.name ?? "Keep consistent"}
-                  <textarea rows={2} value={description} onChange={e=>choose(category,item.id,e.target.value)} maxLength={300} placeholder="Visible details" />
-                </label>
-              </div>)}
-            </>}
+            {selected && <small className="shoot-camera">{selected.description}</small>}
             <details>
               <summary>Creative direction</summary>
               <label>
@@ -396,30 +459,123 @@ export function Booking({ data, navigate }: View) {
           )}
           {setup && (
             <details>
-              <summary>Creative context</summary>
+              <summary>Generated prompt</summary>
               <p>{setup.final_prompt}</p>
             </details>
           )}
-          {error && <p role="alert">{error}</p>}
-          {problemRun && <button onClick={() => navigate("/runs/" + problemRun)}>Review production</button>}
+        </article>
+        {showLibrary && (
+          <article className="va-panel va-padding shoot-library">
+            <h2>Personal library</h2>
+            <fieldset className="va-fields" disabled={locked} onChange={invalidate}>
+              {selections
+                .filter((s) => s.items.length || s.selectedId)
+                .map(({ category, items, choice, automatic, selectedId, item, description }) => (
+                  <div className="shoot-pick" key={category}>
+                    {item && (
+                      <a
+                        href={
+                          apiBaseUrl() + "/api/characters/" + id + "/reference-images/" + item.id + "/file"
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <img
+                          src={
+                            apiBaseUrl() + "/api/characters/" + id + "/reference-images/" + item.id + "/file"
+                          }
+                          alt={item.item?.name ?? item.original_name}
+                        />
+                      </a>
+                    )}
+                    <label>
+                      {labels[category]}
+                      <select value={choice} onChange={(e) => choose(category, e.target.value)}>
+                        <option value="auto">
+                          {automatic ? "Auto · " + automatic.item?.name : "Auto · None"}
+                        </option>
+                        <option value="">None</option>
+                        {selectedId && !item && <option value={selectedId}>Unavailable</option>}
+                        {items.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.item?.name ?? r.original_name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {item && (
+                      <details key={item.id}>
+                        <summary>{description !== item.item?.details ? "Custom details" : "Details"}</summary>
+                        <textarea
+                          aria-label={labels[category] + " details"}
+                          rows={3}
+                          value={description}
+                          onChange={(e) => choose(category, item.id, e.target.value)}
+                          maxLength={300}
+                          placeholder="Visible details"
+                        />
+                      </details>
+                    )}
+                  </div>
+                ))}
+            </fieldset>
+          </article>
+        )}
+        <div className="va-panel shoot-actions">
+          <div>
+            <strong>
+              {unavailable
+                ? board.enforceIdentity
+                  ? "Active identity pack required"
+                  : "Approve a portrait first"
+                : preview
+                  ? "Preview only"
+                  : board.simulation
+                    ? "Simulation"
+                    : "Identity calibrated"}
+            </strong>
+            <small>
+              {[engine, platform, !life && (platform.toLowerCase() === "instagram" ? "4:5" : "9:16")]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          </div>
           <div className="va-actions">
+            {!setup && !life && (
+              <button disabled={!ready} onClick={() => run(prepare, "saving")}>
+                Save booking
+              </button>
+            )}
             <button
               className="va-primary"
-              disabled={
-                unavailable || selections.some(s=>!!s.selectedId && (!s.item || !s.description.trim())) || busy || started || !scene.trim() || !goal.trim() || (!!setup && !engine)
-              }
-              onClick={() => run(setup ? generate : prepare)}
+              disabled={!ready || unavailable || !engine}
+              onClick={() => run(generate, setup ? "generating" : "saving")}
             >
-              {busy ? "Working…" : setup ? (preview ? "Generate preview" : "Generate shot") : "Prepare shoot"}
+              {phase && phase !== "ideas"
+                ? activity
+                : images.length
+                  ? "Generate & check another take"
+                  : preview
+                    ? "Generate & check preview"
+                    : "Generate & check shot"}
             </button>
-            {setup && (
-              <small>
-                {engine} · {platform}
-              </small>
-            )}
           </div>
-        </article>
-        <aside className="va-side">
+          {busy && (
+            <small role="status">
+              {phase === "generating" ? "Review opens when the image is ready." : activity}
+            </small>
+          )}
+          {missingCamera && <p role="alert">Choose an available photography profile.</p>}
+          {invalid && (
+            <p role="alert">
+              {labels[invalid.category]} ·{" "}
+              {invalid.item ? "Enter visible details." : "Choose an available item or None."}
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {problemRun && <button onClick={() => navigate("/runs/" + problemRun)}>Review production</button>}
+        </div>
+        <aside className="va-side shoot-related">
           {!!images.length && (
             <>
               <h2>Shots</h2>
@@ -427,7 +583,13 @@ export function Booking({ data, navigate }: View) {
                 <button
                   key={a.id}
                   className="va-row"
-                  onClick={() => navigate("/library?characterId=" + id + "&shot=" + a.id)}
+                  onClick={() =>
+                    navigate(
+                      ["raw_generation", "candidate"].includes(a.status)
+                        ? "/review?item=portfolio:" + a.id
+                        : "/library?characterId=" + id + "&shot=" + a.id,
+                    )
+                  }
                 >
                   <img src={shot(a.id)} alt="" />
                   {when(a.created_at)}
@@ -435,14 +597,8 @@ export function Booking({ data, navigate }: View) {
               ))}
             </>
           )}
-          <h2>{life ? "Story" : "Ideas"}</h2>
-          {life ? (
-            <button className="va-row" onClick={() => navigate("/characters/" + id + "/life")}>
-              {board.stories.find((s) => s.character_id === id && s.status === "active")?.title ??
-                "Life timeline"}{" "}
-              <ArrowRight />
-            </button>
-          ) : (
+
+          {!life && (
             <>
               <button
                 disabled={busy}

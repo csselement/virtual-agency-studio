@@ -34,7 +34,9 @@
 .va-shell .workspace .page-heading .text-button::before {
   content: "←";
 }
-.va-shell .workspace :is(.page-heading p, .settings-preview p, .machine-room p, .compact-list small, .timeline p) {
+.va-shell
+  .workspace
+  :is(.page-heading p, .settings-preview p, .machine-room p, .compact-list small, .timeline p) {
   font: 400 14px/1.5 var(--font-sans);
   color: var(--muted);
   letter-spacing: normal;
@@ -802,7 +804,13 @@
 }
 .va-shell
   .workspace
-  :is(.life-now-card > span, .life-mode-badge, .life-page .eyebrow, .life-now-card small, .life-continuity-list dt) {
+  :is(
+    .life-now-card > span,
+    .life-mode-badge,
+    .life-page .eyebrow,
+    .life-now-card small,
+    .life-continuity-list dt
+  ) {
   color: var(--muted);
   text-transform: none;
   font: 500 13px/1.4 var(--font-sans);
@@ -1079,7 +1087,10 @@
   white-space: normal;
   max-width: none;
 }
-.va-shell .workspace .scouting-side :is(.new-face-fields > div, .director-decision-panel, .production-log-link) {
+.va-shell
+  .workspace
+  .scouting-side
+  :is(.new-face-fields > div, .director-decision-panel, .production-log-link) {
   display: grid;
   grid-template-columns: 1fr;
   gap: 6px;
@@ -1142,10 +1153,243 @@
 .va-shell .workspace .va-side .va-row strong {
   overflow-wrap: break-word;
 }
-.va-shell .workspace button[aria-pressed], .va-shell .va-library-tabs button, .va-shell .skip-link {
+.va-shell .workspace button[aria-pressed],
+.va-shell .va-library-tabs button,
+.va-shell .skip-link {
   transition: none;
 }
 .va-shell .skip-link:not(:focus-visible) {
   clip-path: inset(50%);
   pointer-events: none;
+}
+
+/* Keep the selected references beside the brief and decisions next to their evidence. */
+.shoot-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(296px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.shoot-layout > .shoot-brief:only-of-type,
+.shoot-actions,
+.shoot-related {
+  grid-column: 1/-1;
+}
+.shoot .shoot-layout > article {
+  padding: clamp(16px, 2cqi, 24px);
+}
+.shoot .shoot-brief textarea {
+  field-sizing: content;
+  min-height: 90px;
+  max-height: 260px;
+}
+.shoot .shoot-brief .shoot-camera {
+  font-size: 13px;
+}
+.shoot-library .shoot-pick {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr;
+  gap: 4px 14px;
+}
+.shoot .shoot-pick:has(img) {
+  grid-template-columns: 78px minmax(0, 1fr);
+}
+.shoot-pick > a {
+  grid-row: 1/3;
+  align-self: start;
+}
+.va-shell .workspace .shoot-pick img {
+  display: block;
+  width: 78px;
+  height: 88px;
+  border-radius: 7px;
+  object-fit: contain;
+  background: var(--surface-muted);
+}
+.shoot-pick details {
+  grid-column: 2;
+}
+.va-shell .shoot-pick summary {
+  font: 500 13px/1.4 var(--font-sans);
+  color: var(--muted);
+  padding-block: 2px;
+}
+.va-shell .shoot-pick details[open] {
+  display: block;
+}
+.va-shell .shoot-pick textarea {
+  font-size: 13px;
+  field-sizing: content;
+  min-height: 100px;
+}
+.shoot .shoot-actions,
+.shot-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.shoot .shoot-actions {
+  padding: 16px 20px;
+}
+.shoot .shoot-actions > [role] {
+  flex-basis: 100%;
+}
+.shoot .shoot-related {
+  margin-top: 8px;
+}
+.shoot-related .va-row {
+  max-width: 640px;
+}
+.va-shell .shoot .va-actions {
+  gap: 8px;
+}
+.shot-heading h2 {
+  flex: 1 1 190px;
+}
+.shot-checks {
+  display: grid;
+  gap: 4px;
+}
+.va-shell .workspace .shot-references {
+  display: grid;
+  gap: 0;
+}
+.va-shell .workspace .shot-references details {
+  display: block;
+  border-top: var(--rule);
+  padding: 8px 0;
+}
+.va-shell .workspace .shot-references summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+}
+.shot-references summary::after {
+  content: "+";
+  color: var(--muted);
+}
+.shot-references details[open] summary::after {
+  content: "−";
+}
+.shot-references summary span {
+  flex: 1;
+}
+.shot-references summary small {
+  color: var(--muted);
+  text-transform: capitalize;
+}
+.shot-references summary small[data-verdict="match"] {
+  color: var(--positive);
+}
+.shot-references summary small[data-verdict="mismatch"] {
+  color: var(--red);
+}
+.shot-references summary small[data-verdict="uncertain"] {
+  color: var(--amber);
+}
+.va-shell .workspace .shot-references img {
+  height: 44px;
+  width: 48px;
+  object-fit: contain;
+  background: var(--surface-muted);
+  border-radius: 5px;
+}
+.va-shell .workspace .shot-references p {
+  font-size: 13px;
+  margin: 8px 0;
+}
+.shot-references a {
+  font-size: 13px;
+}
+.va-shell .va-review .va-fields .va-actions {
+  gap: 8px;
+}
+.va-shell .va-review .va-fields .va-actions button {
+  padding-inline: 10px;
+  font-size: 13px;
+}
+@container workspace (max-width:735px) {
+  .shoot-layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .shoot .shoot-actions {
+    padding: 14px;
+  }
+  .shoot .shoot-actions .va-actions {
+    width: 100%;
+  }
+  .shoot .shoot-actions .va-actions button {
+    flex: 1 1 auto;
+  }
+  .shoot .shoot-pick:has(img) {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .va-shell .workspace .shoot-pick img {
+    width: 64px;
+  }
+}
+@container workspace (max-width:440px) {
+  .shoot .va-pair {
+    grid-template-columns: 1fr;
+  }
+  .shoot .va-person button {
+    margin-left: 0;
+  }
+  .va-shell .va-review .va-fields .va-actions button {
+    min-height: 42px;
+  }
+}
+
+.va-shell .workspace .shoot .shoot-brief > .va-fields {
+  gap: 12px;
+}
+.va-shell .workspace .shoot .shoot-brief .va-fields textarea {
+  max-height: 158px;
+}
+.va-shell .workspace .shoot .shoot-brief details p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.va-shell .workspace .shoot .shoot-brief > details[open] {
+  min-width: 0;
+  max-width: 100%;
+}
+.va-shell .workspace .shoot-layout {
+  gap: 16px;
+}
+.va-shell .workspace .shoot .shoot-actions {
+  padding: 14px 16px;
+}
+.va-shell .workspace .shoot .shoot-actions .va-actions button {
+  min-height: 40px;
+}
+.va-shell .workspace .shoot select {
+  text-overflow: ellipsis;
+}
+.va-shell .workspace .shoot .va-side {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.va-shell .workspace .shoot .va-side > h2 {
+  margin: 0;
+}
+.va-shell .workspace .shot-checks small {
+  text-wrap: pretty;
+}
+@container workspace (max-width:735px) {
+  .va-shell .workspace .shoot .shoot-brief .va-fields textarea {
+    max-height: 195px;
+  }
+  .va-shell .workspace .shoot .shoot-actions .va-actions {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+  }
 }

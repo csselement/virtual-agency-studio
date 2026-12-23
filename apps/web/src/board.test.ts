@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { briefPath, briefTitle, groupBookings, decisions, resolveBooking, livePosts, type Board } from "./board";
+import {
+  briefPath,
+  briefTitle,
+  groupBookings,
+  decisions,
+  resolveBooking,
+  livePosts,
+  type Board,
+} from "./board";
 import type { AppData } from "./App";
 const board = {
   people: [
@@ -17,7 +25,9 @@ describe("Agency workspace", () => {
   it("distinguishes named takes while keeping Life scene titles readable", () => {
     const brief = { ...board.briefs[0], visual_direction: "Same table and window" };
     expect(briefTitle({ ...brief, goal: "Breakfast · third take" })).toBe("Breakfast · third take");
-    expect(briefTitle({ ...brief, goal: "Document breakfast as one coherent lived experience." })).toBe("Breakfast");
+    expect(briefTitle({ ...brief, goal: "Document breakfast as one coherent lived experience." })).toBe(
+      "Breakfast",
+    );
     expect(briefTitle({ ...brief, goal: "" })).toBe("Same table and window");
   });
   it("groups repeated Life bookings by scene and talent while retaining all versions", () => {
@@ -33,9 +43,28 @@ describe("Agency workspace", () => {
     }));
     recipes.unshift({ ...recipes[0], id: "retry", experience_scene_id: null });
     expect(briefPath({ ...board, recipes }, briefs[0] as Board["briefs"][number])).toContain("recipeId=r");
-    expect(groupBookings({ ...board, briefs, recipes } as Board).map((rows) => rows.map((row) => row.id))).toEqual(
-      [["latest", "x"], ["other"]],
-    );
+    expect(
+      groupBookings({ ...board, briefs, recipes } as Board).map((rows) => rows.map((row) => row.id)),
+    ).toEqual([["latest", "x"], ["other"]]);
+  });
+  it("keeps edits with the original booking without merging another talent", () => {
+    const briefs = ["edit", "other", "x"].map((id) => ({
+      ...board.briefs[0],
+      id,
+      character_id: id === "other" ? "b" : "a",
+    }));
+    const recipes = briefs.map((b) => ({
+      ...board.recipes[0],
+      id: "recipe-" + b.id,
+      character_id: b.character_id,
+      content_brief_id: b.id,
+      experience_scene_id: null,
+      generationSettings: { bookingRoot: "x" },
+    }));
+    expect(groupBookings({ ...board, briefs, recipes }).map((rows) => rows.map((b) => b.id))).toEqual([
+      ["edit", "x"],
+      ["other"],
+    ]);
   });
   it("keeps a Life scene with its recipe and rejects mixed identities or stale links", () => {
     const link = { characterId: "a", briefId: "x", recipeId: "r" };

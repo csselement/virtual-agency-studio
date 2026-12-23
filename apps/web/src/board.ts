@@ -25,7 +25,13 @@ export interface Board {
   recipes: PromptRecipe[];
   events: PublishingEvent[];
   people: CharacterDetail[];
-  stories: { character_id: string; title: string; status: string; planning_run_id: string | null; kind: string }[];
+  stories: {
+    character_id: string;
+    title: string;
+    status: string;
+    planning_run_id: string | null;
+    kind: string;
+  }[];
 }
 export type View = { data: AppData; navigate: (url: string) => void };
 export const refresh = () => window.dispatchEvent(new Event("agency:refresh"));
@@ -39,7 +45,12 @@ export function portrait(data: AppData, id?: string | null) {
 }
 export const when = (stamp?: string | null) =>
   stamp
-    ? new Date(stamp).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    ? new Date(stamp).toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
     : "";
 export const short = (s?: string | null, n = 56) =>
   s && s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s;
@@ -53,8 +64,9 @@ export function blockedShot(d: Draft, board: Board) {
   if (asset.status === "rejected_identity_drift") return "Shot rejected for identity drift";
   if (asset.status !== "approved_post_asset") return "Shot no longer approved for this post";
   if (
-    asset.eligibleForPost === false || board.enforceIdentity &&
-    (asset.identity_gate_status !== "passed" || asset.generation_manifest?.bodyReviewOnly === true)
+    asset.eligibleForPost === false ||
+    (board.enforceIdentity &&
+      (asset.identity_gate_status !== "passed" || asset.generation_manifest?.bodyReviewOnly === true))
   )
     return "Identity verification required";
   return "";
@@ -87,7 +99,7 @@ export function decisions(data: AppData) {
             .reverse()
             .findIndex((x) => x.id === a.id) + 1
         : 0;
-      const direction = b?.visual_direction?.split(". ")[0] || b?.goal;
+      const direction = b && (b.visual_direction || b.goal) ? briefTitle(b) : undefined;
       const prefix = short(direction, 76);
       if (d)
         return {
@@ -110,11 +122,21 @@ export function decisions(data: AppData) {
           title: prefix
             ? prefix + (take > 1 ? " · Take " + take : "")
             : short(a.latestAnalysis?.alt_text, 60) || "Shot · " + when(a.created_at),
-          statusLabel: a.latestAnalysis?.recommended_action === "retry_check" ? "Retry check" : a.identity_gate_status === "failed_quality" ? "Review quality" : a.identity_gate_status?.startsWith("failed")
-            ? "Check identity"
-            : a.latestAnalysis
-              ? a.eligibleForPost === false ? "Review preview" : "Select shot"
-              : "Check quality",
+          statusLabel:
+            a.identity_gate_status === "checking"
+              ? "Checking…"
+              : a.identity_gate_status === "review_unavailable" ||
+                  a.latestAnalysis?.recommended_action === "retry_check"
+                ? "Retry check"
+                : a.identity_gate_status === "failed_quality"
+                  ? "Review quality"
+                  : a.identity_gate_status?.startsWith("failed")
+                    ? "Check identity"
+                    : a.latestAnalysis
+                      ? a.eligibleForPost === false
+                        ? "Review preview"
+                        : "Select shot"
+                      : "Check quality",
         };
       if (p.type === "career_direction") {
         const change = board.people
@@ -145,10 +167,14 @@ export function groupBookings(board: Board) {
   const groups = new Map<string, ContentBrief[]>();
   for (const brief of board.briefs) {
     const recipe = bookingRecipe(board, brief);
+    const root = recipe?.generationSettings?.bookingRoot;
+    const original = root && board.briefs.find((b) => b.id === root && b.character_id === brief.character_id);
     const key =
       recipe?.experience_scene_id && recipe.character_id === brief.character_id
         ? `${brief.character_id}/${recipe.experience_scene_id}`
-        : brief.id;
+        : original
+          ? original.id
+          : brief.id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(brief);
   }
@@ -167,7 +193,10 @@ export function briefPath(board: Board, b: ContentBrief) {
   const recipe = bookingRecipe(board, b);
   return bookingPath(b.character_id!, b.id, recipe?.id);
 }
-export function resolveBooking(board: Board, route: { characterId: string; briefId: string; recipeId: string }) {
+export function resolveBooking(
+  board: Board,
+  route: { characterId: string; briefId: string; recipeId: string },
+) {
   const person = board.people.find((p) => p.id === route.characterId);
   const brief = board.briefs.find((b) => b.id === route.briefId && b.character_id === person?.id);
   const recipe = board.recipes.find(
